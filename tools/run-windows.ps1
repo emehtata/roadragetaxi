@@ -33,13 +33,12 @@ if (-not (Test-Path -LiteralPath $osmium)) {
     if ($LASTEXITCODE -ne 0) { throw "micromamba could not install osmium-tool" }
     Copy-Item (Join-Path $osmiumEnv "*.dll") (Split-Path $osmium)  # the MSVC runtime beside osmium.exe, as in the release
 }
-$engineArgs = @()
+$engineArgs = @("--rendering-method", "forward_plus", "--rendering-driver", "vulkan")
 $gameArgs = @()
 if ($ExperimentalRtx) {
     Write-Host "Experimental RTX: $Godot (DLSS $RtxQuality; Frame Generation off)"
     & $Godot --version
     if ($LASTEXITCODE -ne 0) { throw "The experimental engine could not start. Use make run for the standard engine." }
-    $engineArgs = @("--rendering-method", "forward_plus", "--rendering-driver", "vulkan")
     $gameArgs += @("--rtx", "--rtx-quality", $RtxQuality)
 }
 if ($DebugLogging) { $gameArgs += @("--log-level", "DEBUG") }

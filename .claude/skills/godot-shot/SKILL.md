@@ -40,7 +40,7 @@ S=<scratchpad>
 `shot.sh` captures gameplay. For the launcher menus (`startup.gd`) or one
 layer in isolation, write a throwaway SceneTree script under
 `godot/tests/_tmp_*.gd`, run it with
-`~/tools/godot/Godot_v4.7.2-stable_linux.x86_64 --path godot --display-driver x11 --rendering-driver opengl3 --script res://tests/_tmp_x.gd`,
+`~/tools/godot/Godot_v4.7.2-stable_linux.x86_64 --path godot --display-driver x11 --rendering-method forward_plus --rendering-driver vulkan --script res://tests/_tmp_x.gd`,
 save `root.get_texture().get_image()` after `await RenderingServer.frame_post_draw`,
 and delete the script afterwards. Instantiate `res://startup.tscn` and call
 a menu (`_time_menu()`, `_slot_menu()`, ...) to render it.

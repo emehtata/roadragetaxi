@@ -89,6 +89,11 @@ func _ready() -> void:
 	print("startup: %d cities from the simulation (%s)" % [_cities.size(), "release" if Paths.exported() else "repo"])
 	print("view: outdoor_3d=%s renderer=%s driver=%s (running %s %s)" % [preload("res://map_chunk.gd").wants_3d(), ProjectSettings.get_setting("rendering/renderer/rendering_method"),
 		ProjectSettings.get_setting("rendering/rendering_device/driver.windows"), RenderingServer.get_current_rendering_method(), RenderingServer.get_current_rendering_driver_name()])
+	print("gpu: %s" % RenderingServer.get_video_adapter_name())
+	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "forward_plus":
+		push_error("Unsupported device: Forward+ (Vulkan) is required, got %s on %s" % [RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name()])
+		get_tree().quit(1)
+		return
 	if _cities.is_empty():
 		_cities = ["Oulu"]
 		_city_locations = [{"name": "Oulu", "latitude": 65.012, "longitude": 25.468}]

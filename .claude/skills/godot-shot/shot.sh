@@ -60,11 +60,11 @@ if ! .venv/bin/python tools/wait_for_port.py 127.0.0.1 "$port" 300; then
 fi
 project=godot
 shot_path=$out
-renderer_args=(--display-driver x11 --rendering-driver opengl3)
+renderer_args=(--rendering-method forward_plus --rendering-driver vulkan --display-driver x11)
 if [[ "$godot" == *.exe ]]; then
   project=$(wslpath -w "$repo/godot")
   shot_path=$(wslpath -w "$out")
-  renderer_args=()
+  renderer_args=(--rendering-method forward_plus --rendering-driver vulkan)
 fi
 timeout $((wait_s + 120)) "$godot" --path "$project" "${renderer_args[@]}" "${engine_args[@]}" \
   -- --port "$port" --screenshot "$shot_path" --screenshot-wait "$wait_s" "${godot_args[@]}" 2>&1 \

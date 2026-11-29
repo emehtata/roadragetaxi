@@ -43,6 +43,9 @@ def scenarios() -> dict:
     return rows
 
 
+RENDERER_ARGS = ["--rendering-method", "forward_plus", "--rendering-driver", "vulkan"]  # the only supported renderer
+
+
 def _godot() -> Path:
     if os.environ.get("GODOT"):
         return Path(os.environ["GODOT"])
@@ -124,8 +127,8 @@ def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
             return result | {"dir": str(out)}
         godot = _godot()
         project = _host_path(REPO / "godot", godot)
-        engine = [] if godot.suffix == ".exe" else ["--display-driver", "x11", "--rendering-driver", "opengl3"]
-        engine += scenario.get("engine_args", [])  # e.g. --rendering-method forward_plus --rendering-driver vulkan
+        engine = RENDERER_ARGS + ([] if godot.suffix == ".exe" else ["--display-driver", "x11"])
+        engine += scenario.get("engine_args", [])
         client = ["--port", str(port), "--zoom", str(scenario.get("zoom", 1.0)),
                   "--visual-test", _host_path(out / "scenario.json", godot), *scenario.get("godot_args", [])]
         if scenario.get("view", "3d") == "2d" and not scenario.get("no_view_flag"):  # 3D is the client's default
@@ -164,7 +167,7 @@ def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
 def _run_pause_quit_confirmation(scenario: dict, out: Path) -> dict:
     """Render the real pause confirmation with a saveable menu fixture."""
     godot = _godot()
-    engine = [] if godot.suffix == ".exe" else ["--display-driver", "x11", "--rendering-driver", "opengl3"]
+    engine = RENDERER_ARGS + ([] if godot.suffix == ".exe" else ["--display-driver", "x11"])
     with tempfile.TemporaryDirectory(prefix="rrt-quit-confirmation-") as data, open(out / "godot.log", "w", encoding="utf-8") as log:
         subprocess.run([str(godot), "--path", _host_path(REPO / "godot", godot), *engine,
                         "--script", "res://visual_test_pause_quit.gd", "--", "--startup-scenario", _host_path(out / "scenario.json", godot)],
@@ -207,7 +210,7 @@ def _run_startup_download(scenario: dict, out: Path) -> dict:
     try:
         with tempfile.TemporaryDirectory() as data, open(out / "godot.log", "w", encoding="utf-8") as godot_log:
             env = dict(os.environ, XDG_DATA_HOME=data, RRT_PBF_URL=f"http://127.0.0.1:{httpd.server_port}/finland.osm.pbf")
-            subprocess.run([str(godot), "--path", str(REPO / "godot"), "--display-driver", "x11", "--rendering-driver", "opengl3",
+            subprocess.run([str(godot), "--path", str(REPO / "godot"), "--display-driver", "x11", *RENDERER_ARGS,
                             "--script", "res://visual_test_startup.gd", "--", "--startup-scenario", str(out / "scenario.json")],
                            cwd=REPO, stdout=godot_log, stderr=subprocess.STDOUT, env=env, timeout=300)
     finally:

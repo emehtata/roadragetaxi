@@ -4,6 +4,7 @@ WINDOWS_GODOT ?= C:\Godot\Godot_v$(GODOT_VERSION)-stable_win64_console.exe
 WINDOWS_RTX_GODOT ?= C:\Godot\rtx\godot.windows.editor.x86_64.llvm.console.exe
 RTX_QUALITY ?= native
 GODOT_VERSION ?= 4.7.2
+RENDERER ?= --rendering-method forward_plus --rendering-driver vulkan
 GODOT ?= $(HOME)/tools/godot/Godot_v$(GODOT_VERSION)-stable_linux.x86_64
 PORT ?= 8765
 PRESET ?= Oulu
@@ -73,16 +74,16 @@ run-pbf:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w "$$PWD/tools/run-windows.ps1")" -Godot "$(WINDOWS_GODOT)" -LocalPbf
 else
 run: godot/.godot/import-stamp
-	$(GODOT) --path godot
+	$(GODOT) --path godot $(RENDERER)
 
 run-2d: godot/.godot/import-stamp
-	$(GODOT) --path godot -- --outdoor-2d
+	$(GODOT) --path godot $(RENDERER) -- --outdoor-2d
 
 run-debug: godot/.godot/import-stamp
-	$(GODOT) --path godot -- --log-level DEBUG
+	$(GODOT) --path godot $(RENDERER) -- --log-level DEBUG
 
 run-pbf: godot/.godot/import-stamp
-	$(GODOT) --path godot -- --osm-source pbf
+	$(GODOT) --path godot $(RENDERER) -- --osm-source pbf
 endif
 
 run-windows:
@@ -145,7 +146,7 @@ godot/.godot/import-stamp: $(IMPORT_SIDECARS) $(CLASS_SCRIPTS) | $(GODOT)
 	touch $@
 
 run-godot: godot/.godot/import-stamp
-	$(GODOT) --path godot -- --skip-menu --port $(PORT)
+	$(GODOT) --path godot $(RENDERER) -- --skip-menu --port $(PORT)
 
 play-bot: godot/.godot/import-stamp
 	mkdir -p $(BOT_OUT)
@@ -157,7 +158,7 @@ play-bot: godot/.godot/import-stamp
 run-godot-all: godot/.godot/import-stamp
 	PYTHONPATH=src $(PYTHON) -m theroadragetrip.server --preset $(PRESET) --port $(PORT) --tick-rate 30 & \
 	server=$$!; trap 'kill $$server' EXIT INT TERM; \
-	$(PYTHON) tools/wait_for_port.py 127.0.0.1 $(PORT) 180 && $(GODOT) --path godot -- --skip-menu --port $(PORT)
+	$(PYTHON) tools/wait_for_port.py 127.0.0.1 $(PORT) 180 && $(GODOT) --path godot $(RENDERER) -- --skip-menu --port $(PORT)
 
 godot-selftest: godot/.godot/import-stamp
 	PYTHONPATH=src $(PYTHON) -m theroadragetrip.server --preset $(PRESET) --port $(PORT) --tick-rate 30 & \

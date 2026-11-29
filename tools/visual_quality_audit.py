@@ -251,7 +251,7 @@ def capture(data):
         fixture=scratch/"fixture.json"
         fixture.write_text(json.dumps(data),encoding="utf-8")
         command=[str(godot),"--path",visual_test._host_path(REPO/"godot",godot),"--script","res://tools/visual_quality_audit.gd"]
-        if godot.suffix != ".exe": command += ["--display-driver","x11","--rendering-driver","opengl3"]
+        command += visual_test.RENDERER_ARGS + ([] if godot.suffix == ".exe" else ["--display-driver","x11"])
         command += ["--",visual_test._host_path(fixture,godot),visual_test._host_path(scratch,godot)]
         with (OUT/"capture.log").open("w") as log:
             subprocess.run(command,cwd=REPO,stdout=log,stderr=subprocess.STDOUT,timeout=1200,check=True)
