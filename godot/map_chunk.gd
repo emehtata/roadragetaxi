@@ -244,7 +244,7 @@ func setup(message: Dictionary, origin: Vector2) -> void:
 		_px_layers.append(_add_layer(6, _draw_lamp_heads, _heads, true))
 		_heads.material = EMISSIVE
 		set_lights_on(false)
-	if not message.get("floodlit", []).is_empty():
+	if not message.get("floodlit", []).is_empty() and not (outdoor_3d and buildings_3d):  # 3D: the floodlight omnis (buildings_3d._flood_lights)
 		var add := CanvasItemMaterial.new()
 		add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		add.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED

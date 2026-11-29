@@ -1,6 +1,7 @@
 ## Presentation only: the server's holiday flags and static house-yard spots.
 ## Fixed caps, no particles/nodes per house, and no work on ordinary dates.
 extends Node
+const Buildings3D := preload("res://buildings_3d.gd")
 
 const COLORS := [Color(1.0, 0.3, 0.2), Color(0.3, 0.8, 1.0), Color(1.0, 0.8, 0.2), Color(0.6, 1.0, 0.4)]
 var map_layer: Node2D
@@ -171,6 +172,8 @@ func update(delta: float, state: Dictionary, view: Rect2, underground: bool, wal
 
 
 func _draw_decorations() -> void:
+	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+		return
 	for at in yards:
 		# Jack-o'-lantern, stem and glowing eyes/mouth; a candle lantern beside it.
 		decorations.draw_circle(at, 0.42, Color8(220, 98, 15))
@@ -262,6 +265,8 @@ static func _up(at: Vector2, h: float) -> Vector2:
 
 
 func _draw_flags() -> void:
+	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+		return
 	for at in poles:
 		var top := _up(at, POLE_M)
 		flag_layer.draw_line(at, top, Color8(225, 228, 230), 0.22)
@@ -315,6 +320,8 @@ func _flag_quad(e0: Array, e1: Array, v0: float, v1: float, color: Color) -> voi
 
 
 func _draw_bonfires() -> void:
+	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+		return
 	# Juhannuskokko: a log stack about 5 m across under 4-6 m flames, lighting the shore around it.
 	for at in bonfires:
 		var seed := absf(at.x * 0.37 + at.y * 0.11)
@@ -435,7 +442,7 @@ static func firework_sounds(points: PackedVector2Array, before: float, now: floa
 
 func _draw_fireworks() -> void:
 	# Widths at least 2 screen pixels: in metres they vanished when zoomed out.
-	var px := 1.0 / maxf(0.01, bursts.get_viewport().get_canvas_transform().get_scale().x)
+	var px := 1.0 / maxf(0.01, Buildings3D.zoom_px())
 	for i in sites.size():
 		var at := sites[i]
 		var phase := fposmod(clock + absf(at.x * 0.17 + at.y * 0.31), CYCLE_S)

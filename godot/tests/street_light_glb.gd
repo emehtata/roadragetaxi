@@ -18,7 +18,7 @@ func run() -> void:
 		check(false, "street lamps use kit source"); b.route_3d.free();b.free()
 	else:
 		B3.use_shaded()
-		b._view=SubViewport.new();B3.current=b
+		b._view=SubViewport.new();b._world=b._view;B3.current=b
 		var host:=Node2D.new();host.add_child(b)
 		for i in B3.STREET_POOL:b._street_lights.append(SpotLight3D.new())
 		var mesh: ArrayMesh = b.call("street_light_mesh")

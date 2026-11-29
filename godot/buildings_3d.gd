@@ -41,7 +41,8 @@ const SHADOW_DARKNESS := 0.45  # how much a shadow darkens the ground in full, c
 const SHADOW_VIEW_SCALE := 2  # the shadow view renders at 1/2 resolution, smoothed up (shadows need no more)
 const SHADOW_GROUND_MARGIN := 1.3  # the plane covers this times the view (the camera moves between frames)
 
-var _view: SubViewport
+var _view: Viewport  # the gameplay viewport (opaque, the supported world) or the legacy 2D mode's SubViewport
+var _world: Node  # every 3D child: a Node3D in the gameplay viewport, or the legacy SubViewport itself
 var _camera: Camera3D
 var _sprite: Sprite2D
 var _sun: DirectionalLight3D
@@ -105,12 +106,22 @@ static func _make_material(flat := false) -> Material:
 
 
 func _ready() -> void:
-	_view = _make_view(LAYER_BUILDINGS)
-	_camera = _view.get_child(0)
+	if opaque:  # one Node3D world drawn by the gameplay viewport and its active Camera3D: no SubViewport, no composite
+		_view = get_viewport()
+		var root := Node3D.new()
+		root.name = "World3D"
+		add_child(root)
+		_world = root
+		_camera = _make_camera(LAYER_BUILDINGS)
+		root.add_child(_camera)
+		_camera.make_current()
+	else:
+		_view = _make_view(LAYER_BUILDINGS)
+		_world = _view
+		_camera = _view.get_child(0)
 	_precip = Precipitation3D.new()
-	_view.add_child(_precip)
+	_world.add_child(_precip)
 	if opaque:
-		_view.transparent_bg = false
 		var sky := Environment.new()  # off the loaded chunks: the 2D map's open ground
 		sky.background_mode = Environment.BG_COLOR
 		sky.background_color = GROUND
@@ -130,7 +141,8 @@ func _ready() -> void:
 			if not preload("res://rtx_trial.gd").configure(_view, sky, "outdoor"):
 				get_tree().quit(2)
 				return
-	_sprite = _make_sprite(_view, 7)
+	if not opaque:
+		_sprite = _make_sprite(_view, 7)
 	_sun = make_sun()
 	if opaque:
 		# The sun lights the drawn meshes and casts with the shadows-only copies
@@ -138,14 +150,15 @@ func _ready() -> void:
 		_sun.layers = LAYER_BUILDINGS
 		_sun.light_cull_mask = LAYER_BUILDINGS
 		_sun.shadow_caster_mask = LAYER_BUILDINGS  # step 4: the drawn meshes cast (meshes(), car())
-	_view.add_child(_sun)
+	_world.add_child(_sun)
 	_shadow_ground = make_shadow_ground()
-	_view.add_child(_shadow_ground)
+	_world.add_child(_shadow_ground)
 	_cars_root = Node3D.new()
-	_view.add_child(_cars_root)
+	_world.add_child(_cars_root)
 	_cars_root.add_child(route_3d)
 	if opaque:
 		_make_lights()
+		return  # the sun's shadows land on the meshes themselves: no multiplied shadow view
 	_shadow_view = SubViewport.new()  # the same world: no building geometry twice
 	_shadow_view.world_3d = _view.find_world_3d()  # its own_world_3d (world_3d itself is unset)
 	_shadow_view.transparent_bg = false
@@ -257,14 +270,18 @@ func _make_view(mask: int) -> SubViewport:
 	view.transparent_bg = true
 	view.msaa_3d = Viewport.MSAA_DISABLED
 	view.positional_shadow_atlas_size = 0
+	view.add_child(_make_camera(mask))
+	add_child(view)
+	return view
+
+
+func _make_camera(mask: int) -> Camera3D:
 	var camera := Camera3D.new()
 	camera.fov = FOV
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.cull_mask = mask
 	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)  # looking down -y; screen up = -z = 2D up
-	view.add_child(camera)
-	add_child(view)
-	return view
+	return camera
 
 
 func _make_sprite(view: SubViewport, z: int) -> Sprite2D:
@@ -301,6 +318,70 @@ static func lift_point(p: Vector2, h: float) -> Vector2:
 	return project(to_3d(p, h), view_centre, view_height) if view_height > h else p
 
 
+## Explicit view maths (no 2D camera or canvas transform): the map camera's centre and
+## height (set each frame in _process) fix the layer -> screen affine in the top-down
+## view; the eye and chase cameras project through the live Camera3D.
+const FRUSTUM_RANGE_M := 250.0  # how far ahead the eye cameras' ground footprint counts for streaming interest
+
+
+## Pixels per metre on the ground plane under the top-down camera.
+func px_per_m() -> float:
+	return get_viewport().get_visible_rect().size.y / (2.0 * view_height * tan(deg_to_rad(FOV) / 2.0)) if view_height > 0.0 else 1.0
+
+
+## The top-down layer -> screen transform (what the canvas transform was).
+func screen_transform() -> Transform2D:
+	var scale := px_per_m()
+	return Transform2D(Vector2(scale, 0.0), Vector2(0.0, scale), get_viewport().get_visible_rect().size / 2.0 - view_centre * scale)
+
+
+## A layer point on screen through the live camera, Vector2.INF when it is behind it.
+func world_to_screen(p: Vector2, elevation := 0.0) -> Vector2:
+	var at := to_3d(p, elevation)
+	return Vector2.INF if _camera.is_position_behind(at) else _camera.unproject_position(at)
+
+
+## The layer point under a screen pixel on the ground plane `elevation`, Vector2.INF above the horizon.
+func screen_to_world(screen: Vector2, elevation := 0.0) -> Vector2:
+	var origin := _camera.project_ray_origin(screen)
+	var ray := _camera.project_ray_normal(screen)
+	if ray.y > -1e-4:
+		return Vector2.INF
+	var t := (elevation - origin.y) / ray.y
+	return Vector2(origin.x + ray.x * t, origin.z + ray.z * t)
+
+
+## The layer rectangle the view covers: the map camera's own, plus (eye and chase
+## cameras) the ground footprint of the frustum up to FRUSTUM_RANGE_M.
+func ground_rect() -> Rect2:
+	var size := get_viewport().get_visible_rect().size
+	var rect := Rect2(view_centre - size / px_per_m() / 2.0, size / px_per_m())
+	if not windshield_on:
+		return rect
+	var eye := Vector2(_camera.global_position.x, _camera.global_position.z)
+	for corner in [Vector2.ZERO, Vector2(size.x / 2.0, 0.0), Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]:
+		var hit := screen_to_world(corner, windshield_elevation)
+		if hit != Vector2.INF:
+			rect = rect.expand(eye + (hit - eye).limit_length(FRUSTUM_RANGE_M))
+		else:  # sky: the ray's heading, as far as the range
+			var ray := _camera.project_ray_normal(corner)
+			rect = rect.expand(eye + Vector2(ray.x, ray.z).normalized() * FRUSTUM_RANGE_M)
+	return rect
+
+
+## The layer rectangle in view for any consumer: the camera ground/frustum coverage, or the map camera state
+## before the first 3D frame and in the legacy 2D view.
+static func view_rect(window: Vector2) -> Rect2:
+	if current != null and view_height > 0.0:
+		return current.ground_rect()
+	return world_camera.view_rect(window) if world_camera != null else Rect2(Vector2.ZERO, window)
+
+
+## Pixels per metre of the map camera (the zoom), 1 without one.
+static func zoom_px() -> float:
+	return world_camera.zoom.x if world_camera != null else 1.0
+
+
 ## Where a 3D point appears on the 2D map (layer coordinates), seen by the
 ## camera above `centre` at `height`: a pure function, for the alignment tests.
 static func project(p: Vector3, centre: Vector2, height: float) -> Vector2:
@@ -324,23 +405,24 @@ static func to_3d(p: Vector2, height := 0.0) -> Vector3:
 ## Follow the 2D camera: same centre, same metres per screen pixel.
 func _process(delta: float) -> void:
 	fade_lamps(delta)
-	var camera_2d := get_viewport().get_camera_2d()
+	var camera_2d = world_camera  # main.gd's focus and zoom
+	var zoom: Vector2 = Vector2.ONE if camera_2d == null else camera_2d.zoom
 	if camera_2d == null:
 		return
 	var size := Vector2i(get_viewport().get_visible_rect().size)
-	var centre := camera_2d.get_screen_center_position()
-	var height := camera_height(size.y / camera_2d.zoom.y)
+	var centre: Vector2 = camera_2d.position
+	var height := camera_height(size.y / zoom.y)
 	_precip.ground_elevation = windshield_elevation if windshield_on else ground_elevation
 	_precip.set_weather(precip_kind, precip_intensity, sky_wind)
 	if opaque:
-		set_surface_scale(camera_2d.zoom.x * _view.scaling_3d_scale)
+		set_surface_scale(zoom.x * _view.scaling_3d_scale)
 		_sky_offset += (sky_wind + Vector2(1.5, 0.5)) * delta * 0.003  # the clouds drift with the wind, slowly even in a calm
 		_camera.environment.sky.sky_material.set_shader_parameter("wind_offset", _sky_offset)
-	if _view.size != size:
+	if _sprite != null and _view.size != size:  # legacy 2D mode only: the gameplay viewport sizes itself
 		_view.size = size
 	view_centre = centre
 	view_height = height
-	get_parent().canopies_moved(Rect2(centre - Vector2(size) / camera_2d.zoom / 2.0, Vector2(size) / camera_2d.zoom))
+	get_parent().canopies_moved(Rect2(centre - Vector2(size) / zoom / 2.0, Vector2(size) / zoom))
 	_camera.position = top_camera_position(centre, height, ground_elevation)
 	_camera.near = maxf(1.0, height * 0.02)
 	_camera.far = height * 2.0 + 10.0 if opaque else height + 1.0  # opaque: shadows on the ground (see the shadow camera below)
@@ -378,14 +460,15 @@ func _process(delta: float) -> void:
 		_shadow_camera.far = height * 2.0 + 10.0
 		_shadow_sprite.position = centre
 		_shadow_sprite.scale = _sprite.scale * SHADOW_VIEW_SCALE
-		var view_m := Vector2(size) / camera_2d.zoom
+		var view_m := Vector2(size) / zoom
 		_shadow_ground.position = Vector3(centre.x, 0.0, centre.y)
 		_shadow_ground.scale = Vector3(view_m.x * SHADOW_GROUND_MARGIN, 1.0, view_m.y * SHADOW_GROUND_MARGIN)
 		_sun.directional_shadow_max_distance = Vector2(height, view_m.length() * 0.5 * SHADOW_GROUND_MARGIN).length()
 	elif opaque:  # shadows straight on the meshes: as far as the camera sees the ground
-		_sun.directional_shadow_max_distance = Vector2(height, (Vector2(size) / camera_2d.zoom).length() * 0.5 * SHADOW_GROUND_MARGIN).length()
-	_sprite.position = centre
-	_sprite.scale = Vector2.ONE / camera_2d.zoom
+		_sun.directional_shadow_max_distance = Vector2(height, (Vector2(size) / zoom).length() * 0.5 * SHADOW_GROUND_MARGIN).length()
+	if _sprite != null:
+		_sprite.position = centre
+		_sprite.scale = Vector2.ONE / zoom
 
 
 ## Glide the eye from where it is now to its next place (main.gd: out of the taxi, back in).
@@ -503,7 +586,7 @@ func set_light(level: float, ambient: Color) -> void:
 	_shared["lit"].albedo_color = lit_color(level, ambient)
 	if (level > 0.01) != _lit_on:  # the lit meshes in or out (by day they'd only cost)
 		_lit_on = level > 0.01
-		for node in _view.get_children():
+		for node in _world.get_children():
 			if node is MeshInstance3D and node.material_override == _shared["lit"]:
 				node.visible = _lit_on
 
@@ -511,7 +594,7 @@ func set_light(level: float, ambient: Color) -> void:
 func set_arena_lights(on: bool) -> void:
 	_arena_on = on
 	_shared["arena"].albedo_color = Color.WHITE
-	for node in _view.get_children():
+	for node in _world.get_children():
 		if node is MeshInstance3D and node.material_override == _shared["arena"]:
 			node.visible = on
 
@@ -575,17 +658,18 @@ func add(instances: Array) -> void:
 				node.visible = _lit_on
 			elif node.material_override == _shared["arena"]:
 				node.visible = _arena_on
-			_view.add_child(node)
+			_world.add_child(node)
 
 
 func instance_count() -> int:
-	return _view.get_child_count() - 5  # minus the camera, the precipitation, the sun, the shadow ground and the cars
+	return _world.get_child_count() - 5  # minus the camera, the precipitation, the sun, the shadow ground and the cars
 
 
 ## godot-cars-3d: cars as 3D bodies in this view - the buildings' camera,
 ## light and sun shadows; the 2D entity layer keeps their lamps and glows on
 ## top. Each frame: begin_cars(), car() for each one drawn, end_cars().
-static var current: Node2D = null  # the live 3D layer, for the entity layer
+static var world_camera = null  # main.gd: the map camera's state (world_camera.gd)
+static var current = null  # the live 3D layer, for the entity layer
 static var _car_meshes := {}  # [body, shadow caster] meshes by look
 var _cars_root: Node3D
 var _car_nodes: Array = []  # pooled [body, caster] instances
@@ -722,7 +806,7 @@ func _make_lights() -> void:
 		lamp.light_cull_mask = LAYER_BUILDINGS
 		lamp.rotation_degrees.x = -90.0  # -Z, a spot's axis, straight down
 		lamp.visible = false
-		_view.add_child(lamp)
+		_world.add_child(lamp)
 		_street_lights.append(lamp)
 	for i in SHOP_POOL:
 		_shop_lights.append(_omni(SHOP_COLOR, false))
@@ -737,7 +821,7 @@ func _make_lights() -> void:
 		spot.shadow_enabled = i < HEAD_SHADOWED
 		spot.shadow_bias = 0.05
 		spot.visible = false
-		_view.add_child(spot)
+		_world.add_child(spot)
 		_head_lights.append(spot)
 
 
@@ -750,7 +834,7 @@ func _omni(color: Color, shadowed: bool) -> OmniLight3D:
 	light.shadow_enabled = shadowed
 	light.shadow_bias = 0.08
 	light.visible = false
-	_view.add_child(light)
+	_world.add_child(light)
 	return light
 
 
@@ -903,7 +987,7 @@ func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, w
 		node.material_override = _track_material
 		node.layers = LAYER_BUILDINGS
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_view.add_child(node)
+		_world.add_child(node)
 		_tracks[id] = node
 		owner.tree_exiting.connect(func(): _tracks.erase(id); node.queue_free())
 	var out := {"ground": PackedVector3Array(), "ground_colors": PackedColorArray()}

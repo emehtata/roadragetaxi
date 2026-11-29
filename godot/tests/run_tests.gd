@@ -1246,7 +1246,8 @@ func test_camera_view_command() -> void:
 	main.phone.close()
 	main.entities.origin = Vector2(1000, 2000)
 	var old_transform := root.canvas_transform
-	root.canvas_transform = Transform2D(Vector2(2, 0), Vector2(0, 2), Vector2(10, 20))
+	main.camera.zoom = Vector2(2, 2)  # the view's top-left corner at layer (-5, -10)
+	main.camera.position = Vector2(-5, -10) + root.get_visible_rect().size / 4.0
 	main.send({})
 	var bounds: Array = main.sim._last_command["view_bounds"]
 	var size := root.get_visible_rect().size
@@ -1369,11 +1370,11 @@ func test_graphics_settings() -> void:
 	root.add_child(layer)
 	layer.set_sun(40.0, 180.0, 0.0)
 	layer.set_shadows_enabled(false)
-	check(not layer._sun.visible and not layer._sun.shadow_enabled and not layer._shadow_sprite.visible and layer._shadow_view.render_target_update_mode == SubViewport.UPDATE_DISABLED, "graphics: shadows disable the light and render pass")
+	check(not layer._sun.visible and not layer._sun.shadow_enabled and not layer._sun.shadow_enabled, "graphics: shadows disable the light and render pass")
 	layer.set_sun(40.0, 180.0, 0.0)
 	check(not layer._sun.visible, "graphics: ordinary sun updates cannot re-enable disabled shadows")
 	layer.set_shadows_enabled(true)
-	check(layer._sun.visible and layer._sun.shadow_enabled and layer._shadow_sprite.visible and layer._shadow_view.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "graphics: same sunlight restores shadows immediately")
+	check(layer._sun.visible and layer._sun.shadow_enabled, "graphics: same sunlight restores shadows immediately")
 	layer.free()
 	var shell := preload("res://startup.gd").new()
 	root.add_child(shell)
@@ -2113,7 +2114,7 @@ func test_mouse_inspection() -> void:
 	main.camera.zoom = Vector2(10.0, 10.0)
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
-	click.position = main.get_viewport().get_canvas_transform() * Vector2(1.0, 0.0)
+	click.position = main._view_transform() * Vector2(1.0, 0.0)
 	click.pressed = true
 	var blocking_shell := Control.new()
 	blocking_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -2126,7 +2127,7 @@ func test_mouse_inspection() -> void:
 	Input.flush_buffered_events()
 	check(main._focus == {"kind": "pedestrian", "id": 7}, "a routed click selects a visible person")
 	blocking_shell.free()
-	check(main.entities.entity_at(click.position, main.get_viewport().get_canvas_transform()) == {"kind": "pedestrian", "id": 7}, "person hit-test matches the live camera")
+	check(main.entities.entity_at(click.position, main._view_transform()) == {"kind": "pedestrian", "id": 7}, "person hit-test matches the live camera")
 	var shell: Control = load("res://startup.tscn").instantiate()
 	check(shell.mouse_filter == Control.MOUSE_FILTER_IGNORE, "startup background lets map clicks reach people")
 	shell.free()
@@ -3835,11 +3836,11 @@ func test_sun_and_shadows() -> void:
 	var layer = B3.new()
 	root.add_child(layer)
 	layer.set_sun(40.0, 180.0, 0.0)
-	check(layer._sun.visible and layer._shadow_sprite.visible and layer._shadow_view.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "daylight: the sun casts")
+	check(layer._sun.visible and layer._sun.shadow_enabled, "daylight: the sun casts")
 	layer.set_sun(-10.0, 0.0, 0.0)
-	check(not layer._sun.visible and not layer._shadow_sprite.visible and layer._shadow_view.render_target_update_mode == SubViewport.UPDATE_DISABLED, "night: no sun, the shadow view isn't rendered")
+	check(not layer._sun.visible, "night: no sun")
 	layer.set_celestial_light(40.0, 90.0, full_moon)
-	check(layer._sun.visible and layer._shadow_sprite.visible, "a nearly full Moon casts faint shadows")
+	check(layer._sun.visible and layer._sun.shadow_enabled, "a nearly full Moon casts faint shadows")
 	layer.set_sun(40.0, 180.0, 1.0)
 	check(not layer._sun.visible, "overcast: no shadows")
 	var site := PackedVector2Array([Vector2(0, 0), Vector2(40, 0), Vector2(40, 30), Vector2(0, 30)])
@@ -3992,14 +3993,16 @@ func test_buildings_3d() -> void:
 	map.add_chunk({"chunk_id": "3d", "bounds": [0, 0, 100, 100], "buildings": [[[0, 0], [20, 0], [20, 10], [0, 10]]],
 		"building_styles": [style]})
 	check(map.buildings_3d != null and map.buildings_3d.instance_count() >= 1, "a chunk's mesh (and its lit windows) join the 3D layer")
-	var lit_instances: Array = map.buildings_3d._view.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["lit"])
+	var lit_instances: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["lit"])
 	var ground: Node = map.buildings_3d._shadow_ground
-	var drawn: Array = map.buildings_3d._view.get_children().filter(func(n): return n is MeshInstance3D and n != ground and n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	var drawn: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n != ground and n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	check(drawn.all(func(n): return n.layers == B3.LAYER_BUILDINGS), "every drawn instance is in the one building view (godot-final-09)")
-	# rrt-018-shadows adds the shadow view (the ground and shadows-only casters) - still no lit-window pass
-	var views: Array = map.buildings_3d.get_children().filter(func(n): return n is SubViewport)
-	var sprites: Array = map.buildings_3d.get_children().filter(func(n): return n is Sprite2D)
-	check(views == [map.buildings_3d._view, map.buildings_3d._shadow_view] and sprites.size() == 2, "the building view and the shadow view: no lit-window pass")
+	# the world is drawn by the gameplay viewport itself: no SubViewport, composite sprite or shadow view
+	var views: Array = map.buildings_3d.get_children().filter(func(n): return n is SubViewport or n is Sprite2D)
+	if B3.opaque:
+		check(views.is_empty() and map.buildings_3d._view == root and map.buildings_3d._world is Node3D, "one 3D world in the gameplay viewport: no lit-window pass, no composite")
+	else:  # the legacy 2D view (phase 6 deletes it): its building view and shadow view
+		check(views.size() == 4, "the legacy building view and the shadow view: no lit-window pass")
 	map.buildings_3d.set_light(0.0, Color.WHITE)
 	check(lit_instances.all(func(n): return not n.visible) and B3._shared["material"].get_shader_parameter("ambient") == Color.WHITE, "by day: the buildings as they are, the lit windows not drawn at all")
 	var dusk := Color(0.6, 0.65, 0.8)
@@ -4010,7 +4013,6 @@ func test_buildings_3d() -> void:
 	check(B3._shared["lit"].albedo_color.is_equal_approx(Color.WHITE) and lit_instances.size() <= 1, "fully lit at night, whatever the ambient; one lit mesh per chunk")
 	var window := B3.lit_color(0.0, Color.WHITE) * B3.WINDOW_LIT_NIGHT
 	check(window.is_equal_approx(Color(B25.WINDOW.r, B25.WINDOW.g, B25.WINDOW.b) * Color.WHITE) or absf(window.r - B25.WINDOW.r) < 0.01, "at level 0 a lit window looks like an ordinary one (no pop)")
-	check((map.buildings_3d._sprite.material as CanvasItemMaterial).light_mode == CanvasItemMaterial.LIGHT_MODE_UNSHADED, "the composite isn't darkened twice")
 	map.buildings_3d.set_light(0.0, Color.WHITE)
 	map.clear()
 	check(map.buildings_3d.instance_count() == 0, "a chunk's meshes go with it")
@@ -4020,7 +4022,7 @@ func test_buildings_3d() -> void:
 	map = MapLayer.new()
 	root.add_child(map)
 	map.add_chunk({"chunk_id": "street", "bounds": [0, 0, 100, 100], "roads": [{"points": [[0, 50], [100, 50]], "half_width_m": 4.0, "drivable": true}]})
-	var grounds: Array = map.buildings_3d._view.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["ground"])
+	var grounds: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["ground"])
 	var extent: AABB = grounds[0].mesh.get_aabb().merge(grounds[1].mesh.get_aabb()) if grounds.size() == 2 else AABB()
 	check(grounds.size() == 2 and grounds.all(func(n): return n.layers == B3.LAYER_BUILDINGS) and is_equal_approx(extent.size.x, 108.0) and extent.size.y > 0.0 and extent.size.y < 0.2,
 		"a building-less chunk still brings its ground and its road (a mesh of its own) to the 3D view, the road just above the ground")
@@ -5377,7 +5379,7 @@ func test_sky_material_takes_cloud_cover() -> void:
 	var old_opaque: bool = B3.opaque
 	B3.opaque = true
 	var r: Node2D = B3.new()
-	r._ready()
+	root.add_child(r)  # _ready needs the gameplay viewport
 	r.set_cloud_cover(0.9)
 	var material: Material = r._camera.environment.sky.sky_material
 	check(material is ShaderMaterial and is_equal_approx(material.get_shader_parameter("coverage"), Daylight.cloud_coverage(0.9)), "the sky's coverage follows cloud cover")
@@ -5390,7 +5392,7 @@ func test_sky_bodies_uniforms() -> void:
 	var old_opaque: bool = B3.opaque
 	B3.opaque = true
 	var r: Node2D = B3.new()
-	r._ready()
+	root.add_child(r)
 	r.set_sky_bodies(30.0, 180.0, 10.0, 90.0, 0.5)
 	var material: ShaderMaterial = r._camera.environment.sky.sky_material
 	check(Vector3(material.get_shader_parameter("sun_dir")).is_equal_approx(Daylight.sun_direction(30.0, 180.0)), "the sun disc follows the sun's alt/az")

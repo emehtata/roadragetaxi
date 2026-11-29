@@ -324,7 +324,7 @@ static func _speed(species: String, state: String) -> float:
 
 func _draw() -> void:
 	drawn_members = 0
-	var view := (get_canvas_transform().affine_inverse() * get_viewport_rect()).grow(5.0)  # on screen only: animals live 900 m out, the view is ~150 m
+	var view := Buildings3D.view_rect(get_viewport_rect().size).grow(5.0)  # on screen only: animals live 900 m out, the view is ~150 m
 	for animal in animals:
 		if view.has_point(animal["position"]) and not Buildings3D.opaque:
 			_draw_animal(animal)

@@ -12,6 +12,7 @@
 ## - ripples: world space, with the puddles (z 5)
 ## - splashes: world space, above the vehicles (z 11)
 extends Node
+const Buildings3D := preload("res://buildings_3d.gd")
 
 const PARTICLE_COUNT := 220
 const FALL_FRACTION_PER_S := 0.9  # weather.py RAIN_FALL_FRACTION_PER_S
@@ -240,6 +241,8 @@ static func ripple(spot: Dictionary, wetness: float, now: float) -> Array:
 
 
 func _draw_ripples() -> void:
+	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+		return
 	var started := Time.get_ticks_usec()
 	_ripple_points.clear()
 	_ripple_colors.clear()
@@ -324,5 +327,4 @@ func _ring(at: Vector2, radius: float, color: Color) -> void:
 ## The camera's view in layer coordinates (+ 30 m), for the ripple culling.
 func _view() -> Rect2:
 	var viewport := ripples.get_viewport()
-	var canvas := viewport.get_canvas_transform()
-	return (canvas.affine_inverse() * Rect2(Vector2.ZERO, viewport.get_visible_rect().size)).grow(30.0)
+	return Buildings3D.view_rect(viewport.get_visible_rect().size).grow(30.0)

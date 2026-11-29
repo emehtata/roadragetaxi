@@ -484,7 +484,7 @@ func _draw_trail(trail: Array) -> void:
 
 
 func _process(_delta: float) -> void:
-	view_rect = (get_canvas_transform().affine_inverse() * get_viewport_rect()).grow(CULL_MARGIN_M)
+	view_rect = Buildings3D.view_rect(get_viewport_rect().size).grow(CULL_MARGIN_M)
 
 
 var _reflectors_drawn := false

@@ -1396,7 +1396,7 @@ func _measure_planet_readiness(request: Dictionary) -> Array:
 		var measured:=_planet_patch(image,without,pixel)
 		var forced_measured:=_planet_patch(forced_image,without,pixel)
 		# The window shows the 3D view scaled and under the HUD: the planet must be visible in the screenshot itself.
-		var at_screen:=Vector2i(layer._sprite.get_global_transform_with_canvas()*(Vector2(pixel)-Vector2(layer._view.size)/2.0))
+		var at_screen:=Vector2i(pixel)  # the world is drawn by the window itself: its pixels are the screen's
 		var on_screen:=at_screen.x>=4 and at_screen.y>=4 and at_screen.x<screen.get_width()-4 and at_screen.y<screen.get_height()-4
 		var screen_measured:=_planet_patch(screen,screen_without,at_screen) if on_screen else {"contrast":0.0}
 		var screen_forced:=_planet_patch(forced_screen,screen_without,at_screen) if on_screen else {"contrast":0.0}
@@ -1531,7 +1531,7 @@ func _measure_eclipse_readiness(request: Dictionary) -> Array:
 	var side:=sun_dir.cross(Vector3.UP).normalized()
 	var radius:=centre.distance_to(camera.unproject_position(camera.global_position+sun_dir.rotated(side,float(material.get_shader_parameter("sun_radius")))*1000.0))
 	var moon_radius:=centre.distance_to(camera.unproject_position(camera.global_position+sun_dir.rotated(side,float(material.get_shader_parameter("moon_radius")))*1000.0))
-	var at_screen: Vector2=layer._sprite.get_global_transform_with_canvas()*(centre-Vector2(layer._view.size)/2.0)
+	var at_screen: Vector2=centre
 	if at_screen.x<radius*4.0 or at_screen.y<radius*4.0 or at_screen.x>get_viewport().get_visible_rect().size.x-radius*4.0 or at_screen.y>get_viewport().get_visible_rect().size.y-radius*4.0:
 		missing.append("the Sun at %s is too near the screen edge to measure"%at_screen)
 	var image: Image=(await _planet_frame())[0]
@@ -1692,7 +1692,7 @@ func check() -> Array:
 	if scenario.get("requires", {}).has("lake_ice_holds") and calendar.get("lake_ice_holds", null) != scenario["requires"]["lake_ice_holds"]:
 		missing.append("lake_ice_holds %s (%s cm), the scenario needs %s" % [calendar.get("lake_ice_holds", "?"), calendar.get("lake_ice_cm", "?"), scenario["requires"]["lake_ice_holds"]])
 	if scenario.get("requires", {}).has("animals_in_view"):
-		var view: Rect2 = main.get_viewport().get_canvas_transform().affine_inverse() * main.get_viewport().get_visible_rect()
+		var view: Rect2 = main.camera.view_rect(main.get_viewport().get_visible_rect().size)
 		var seen: int = main.wildlife.animals.filter(func(a): return view.has_point(a["position"])).size()
 		_counts["animals_in_view"] = seen
 		if seen < int(scenario["requires"]["animals_in_view"]):
@@ -1840,7 +1840,7 @@ func _check_map(centre: Vector2) -> Array:
 		_chunks_changed_msec = Time.get_ticks_msec()
 	if not _measuring and Time.get_ticks_msec() - _chunks_changed_msec < 1500:
 		missing.append("chunks still arriving")
-	var view: Rect2 = main.get_viewport().get_canvas_transform().affine_inverse() * main.get_viewport().get_visible_rect()
+	var view: Rect2 = main.camera.view_rect(main.get_viewport().get_visible_rect().size)
 	var corners := [view.position, view.end, Vector2(view.position.x, view.end.y), Vector2(view.end.x, view.position.y), centre]
 	var lamps := 0
 	var buildings := 0
@@ -1893,7 +1893,7 @@ func _check_map(centre: Vector2) -> Array:
 		if scenario.get("coach_roof_vent", false): continue  # exact pooled roof bounds checked below
 		for car: Array in train["cars"]:
 			boxes.append([train["name"], _corners(car[0], car[1], car[2], car[3], train["width_m"])])
-	var to_screen: Transform2D = main.get_viewport().get_canvas_transform()
+	var to_screen: Transform2D = main._view_transform()
 	var screen_size: Vector2 = main.get_viewport().get_visible_rect().size
 	var hud := []
 	for control: Control in main.get_node("Ui").find_children("*", "Control", true, false):  # every HUD panel and label
@@ -1990,7 +1990,7 @@ func _check_map(centre: Vector2) -> Array:
 						_coaster_mesh_vertices[mesh.mesh] = Array(expected.deck).all(func(w): return faces.any(func(v): return v.distance_squared_to(w)<0.000001))
 					if not _coaster_mesh_vertices[mesh.mesh]: continue
 					found = true
-					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0: missing.append(("carousel " if carousel else "coaster ")+"3D view not actively displayed")
+					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0: missing.append(("carousel " if carousel else "coaster ")+"3D view not actively displayed")
 					var track := PackedVector3Array()
 					for i in expected.deck.size():
 						if expected.deck_colors[i]==Color8(211,70,55): track.append(expected.deck[i])
@@ -2118,7 +2118,7 @@ func _check_map(centre: Vector2) -> Array:
 						_camp_pair_mesh_vertices[mesh.mesh]=_camp_pair_matches(mesh.mesh.get_faces(),expected.deck)
 					if not _camp_pair_mesh_vertices[mesh.mesh]:continue
 					found=true
-					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:missing.append("camping combination 3D view not actively displayed")
+					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:missing.append("camping combination 3D view not actively displayed")
 					var placement:=Transform3D(Basis(Vector3.UP,float(row[3])),Buildings3D.to_3d(at))
 					var bounds:=Rect2();var first:=true
 					for v:Vector3 in expected.deck:
@@ -2205,7 +2205,7 @@ func _check_map(centre: Vector2) -> Array:
 						_crossbuck_mesh_vertices[mesh.mesh]=Array(expected.deck).all(func(w):return faces.any(func(v):return v.distance_squared_to(w)<0.000001))
 					if not _crossbuck_mesh_vertices[mesh.mesh]:continue
 					found=true
-					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:missing.append("crossbuck 3D view not actively displayed")
+					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:missing.append("crossbuck 3D view not actively displayed")
 					var rects:=[]
 					var along:=Vector3(cos(float(row[3])),0,-sin(float(row[3])))
 					var across:=Vector2(cos(float(row[3])),-sin(float(row[3]))).orthogonal()
@@ -2262,7 +2262,7 @@ func _check_map(centre: Vector2) -> Array:
 						_tower_mesh_vertices[mesh.mesh]=Array(expected.deck).all(func(w): return faces.any(func(v): return v.distance_squared_to(w)<0.000001))
 					if not _tower_mesh_vertices[mesh.mesh]: continue
 					found=true
-					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:
+					if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask==0:
 						missing.append("power tower 3D view is not actively displayed")
 					var rect := Rect2()
 					for i in expected.deck.size():
@@ -2325,7 +2325,7 @@ func _check_map(centre: Vector2) -> Array:
 						var want: Transform3D=expected[name][0][0]
 						if not xf.is_equal_approx(want): continue
 						matched=true
-						if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not batch.is_visible_in_tree() or batch.layers & camera_3d.cull_mask==0:
+						if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer==null or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not batch.is_visible_in_tree() or batch.layers & camera_3d.cull_mask==0:
 							missing.append("felled tree 3D view is not actively displayed")
 						var rect:=Rect2()
 						var lowest:=INF
@@ -2373,7 +2373,7 @@ func _check_map(centre: Vector2) -> Array:
 				var xf := node.global_transform * node.multimesh.get_instance_transform(i)
 				if Vector2(xf.origin.x,xf.origin.z).distance_to(local)>0.1: continue
 				found = true
-				if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not node.is_visible_in_tree() or node.layers & camera_3d.cull_mask==0:
+				if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not node.is_visible_in_tree() or node.layers & camera_3d.cull_mask==0:
 					missing.append("fox target 3D view is not actively displayed")
 				var forward := Vector3(cos(float(target[3])),0,-sin(float(target[3])))
 				if xf.basis.x.dot(forward)<0.999: missing.append("fox instance has wrong heading")
@@ -2420,7 +2420,7 @@ func _check_map(centre: Vector2) -> Array:
 			if not node.visible or Vector2(node.position.x,node.position.z).distance_to(local)>0.2: continue
 			found = true
 			if not layer._car_meshes.has(key) or node.mesh != layer._car_meshes[key][0]: missing.append("reflective target mesh has wrong variant/pose/detail/winter state")
-			if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._sprite.is_visible_in_tree() or not node.is_visible_in_tree() or node.layers & camera_3d.cull_mask==0:
+			if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera_3d or not layer._world.is_visible_in_tree() or not node.is_visible_in_tree() or node.layers & camera_3d.cull_mask==0:
 				missing.append("reflective target 3D view is not actively displayed")
 			if node.global_position.y + node.get_aabb().position.y < main.map_layer.deck_height(local,0,false)-0.02: missing.append("reflective target buried below terrain")
 			var forward := Vector3(cos(float(target.heading)),0,-sin(float(target.heading)))
@@ -2482,7 +2482,7 @@ func _check_map(centre: Vector2) -> Array:
 			var focus_rect := rect
 			if scenario.get("coach_roof_vent", false):
 				var layer = layer_3d_view()
-				if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d() != camera_3d or not layer._sprite.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask == 0:
+				if not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d() != camera_3d or not layer._world.is_visible_in_tree() or not mesh.is_visible_in_tree() or mesh.layers & camera_3d.cull_mask == 0:
 					missing.append("coach 3D view is not actively displayed")
 				if node.global_position.y + mesh.get_aabb().position.y * node.scale.y < main.map_layer.deck_height(local,0,false) - 0.02:
 					missing.append("coach buried below terrain")
@@ -2936,7 +2936,7 @@ func _write(result: Dictionary) -> void:
 func _roadworks_outside_start_box() -> int:
 	var centre: Array = scenario.get("start_box_center", scenario["pose"])
 	var half := float(scenario.get("box_km", 2.0)) * 500.0
-	var view: Rect2 = main.get_viewport().get_canvas_transform().affine_inverse() * main.get_viewport().get_visible_rect()
+	var view: Rect2 = main.camera.view_rect(main.get_viewport().get_visible_rect().size)
 	var count := 0
 	for chunk in main.map_layer._chunks.values():
 		for work in chunk._data.get("roadworks", []):
@@ -2950,7 +2950,7 @@ func _roadworks_outside_start_box() -> int:
 
 ## Camper rows in the view: [row length, body length the draw path recorded (map_chunk drawn_campers)].
 func _campers_in_view() -> Array:
-	var view: Rect2 = main.get_viewport().get_canvas_transform().affine_inverse() * main.get_viewport().get_visible_rect()
+	var view: Rect2 = main.camera.view_rect(main.get_viewport().get_visible_rect().size)
 	var found := []
 	for chunk in main.map_layer._chunks.values():
 		for o in chunk._data.get("scenery_objects", []):
@@ -3158,7 +3158,7 @@ func _check_prop_glb(kind: String, camera: Camera3D, screen: Vector2, hud: Array
 			if not cached.matched or cached.vertex_count != triangles*3:
 				missing.append("exact "+kind+" GLB triangles/materials absent from final chunk")
 				return {}
-			if layer==null or not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera or not layer._sprite.is_visible_in_tree(): missing.append(kind+" 3D view not active")
+			if layer==null or not MapChunkScript.outdoor_3d or not Buildings3D.opaque or layer._view.get_camera_3d()!=camera or not layer._world.is_visible_in_tree(): missing.append(kind+" 3D view not active")
 			for mesh: MeshInstance3D in cached.nodes:
 				if not mesh.is_visible_in_tree() or mesh.layers & camera.cull_mask == 0: missing.append(kind+" batch not visible")
 			var frame: MeshInstance3D = cached.nodes[0]

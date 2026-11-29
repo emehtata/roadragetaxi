@@ -26,7 +26,7 @@ const Binoculars := preload("res://binoculars.gd")
 @onready var sim: SimClient = $SimClient
 @onready var map_layer: Node2D = $MapLayer
 @onready var entities: Node2D = $EntityLayer
-@onready var camera: Camera2D = $Camera
+var camera := preload("res://world_camera.gd").new()  # the focus and zoom everything derives from
 @onready var audio: AudioManager = $Audio
 var nightclubs := NightclubAudio.new()  # rrt-019: the music leaking out of the venues nearby
 var car_stereos := CarAudio.new()  # rrt-019: NPC cars booming electro pop
@@ -79,7 +79,6 @@ var drive := DriveInput.new()  # the held driving keys (drive_input.gd)
 var camera_modes := CameraModes.new()  # 1/2/3: the driving camera
 var _lead := Vector2.ZERO  # camera look-ahead, metres
 var _windshield: CanvasLayer
-var _windshield_view: TextureRect
 var _windshield_zoom := 0.0
 var _windshield_trims: Array[ColorRect] = []
 var walk_eye := false  # first-person walking: the windshield view at the walking player's eyes (key 3 on foot)
@@ -163,7 +162,15 @@ var world_light := CanvasModulate.new()  # godot-lights-01: the ambient light, m
 var moon_grey := WorldEnvironment.new()  # desaturates the world (canvas layers <= 0, not the HUD) under moonlight
 
 
+func _exit_tree() -> void:
+	if Buildings3DScript.world_camera == camera:
+		Buildings3DScript.world_camera = null
+
+
 func _ready() -> void:
+	camera.viewport = get_viewport()
+	camera.apply()
+	Buildings3DScript.world_camera = camera
 	add_child(nightclubs)
 	add_child(car_stereos)
 	if graphics.has("buildings_3d"):
@@ -582,7 +589,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_focus = entities.entity_at(event.position, get_viewport().get_canvas_transform())
+			_focus = entities.entity_at(event.position, _view_transform())
 			_inspect_panel.visible = not _focus.is_empty()
 			get_viewport().set_input_as_handled()
 			return
@@ -668,6 +675,17 @@ func _camera_lead(delta: float) -> Vector2:
 	return _lead
 
 
+## The layer -> screen transform and the layer rectangle in view, from the 3D camera's
+## own maths (buildings_3d.gd); the canvas transform only before the first 3D frame or in
+## the legacy 2D view.
+func _view_transform() -> Transform2D:
+	return camera.screen_transform(get_viewport().get_visible_rect().size)
+
+
+func _view_rect() -> Rect2:
+	return Buildings3DScript.view_rect(get_viewport().get_visible_rect().size)
+
+
 func _zoom(factor: float) -> void:
 	camera.zoom = Vector2.ONE * clampf(camera.zoom.x * factor, 3.0, 24.0)
 
@@ -682,11 +700,6 @@ func _build_windshield() -> void:
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_windshield.add_child(frame)
 	binoculars.build_overlay(_windshield)
-	_windshield_view = TextureRect.new()
-	_windshield_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_windshield_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_windshield_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	frame.add_child(_windshield_view)
 	for edges: Array in [[0.0, 0.0, 1.0, 0.035], [0.0, 0.83, 1.0, 1.0],
 			[0.0, 0.0, 0.035, 1.0], [0.965, 0.0, 1.0, 1.0]]:
 		var trim := ColorRect.new()
@@ -720,10 +733,12 @@ func _set_windshield(on: bool, walking := false) -> void:
 		_clear_focus()
 		_windshield_zoom = camera.zoom.x
 		camera.zoom = Vector2.ONE * 3.0  # keep forward chunks and traffic available to the 3D view
-		_windshield_view.texture = map_layer._layer_3d()._view.get_texture()
+		map_layer._layer_3d()  # the 3D world exists before the eye or chase camera needs it
 	elif not on:
 		camera.zoom = Vector2.ONE * _windshield_zoom
 	_windshield.visible = on
+	for flat in [map_layer, entities]:  # the Camera3D world is drawn by the viewport itself: no flat map under or over it
+		flat.modulate.a = 0.0 if on else 1.0  # not hidden: their callbacks still place the 3D bodies
 	if map_layer.buildings_3d != null:
 		map_layer.buildings_3d.windshield_on = on
 		map_layer.buildings_3d.chase_on = chase
@@ -879,6 +894,7 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	camera.apply()  # the window may have been resized: the flat items' transform follows
 	var now_usec := Time.get_ticks_usec()
 	if _last_frame_usec > 0 and not entities.shown_state().is_empty() and (_bench <= 0.0 or _bench - _bench_left > 5.0):
 		Perf.frame((now_usec - _last_frame_usec) / 1000.0)  # --bench: after 5 s of warm-up (the first chunks)
@@ -1066,7 +1082,7 @@ func _present(state: Dictionary) -> void:
 	audio.set_loop("damaged_steam", 0.35 if state.get("taxi", {}).get("taxi_smoke_timer", 0.0) > 0.0 else 0.0)
 	var calendar = state.get("calendar")
 	var darkness: float = calendar.get("darkness", 0.0) if typeof(calendar) == TYPE_DICTIONARY else -1.0
-	var view := get_viewport().get_canvas_transform().affine_inverse() * get_viewport().get_visible_rect()
+	var view := _view_rect()
 	if typeof(calendar) == TYPE_DICTIONARY:
 		map_layer.set_season(calendar.get("season", []))
 		var season = calendar.get("season", [])
@@ -1204,11 +1220,11 @@ func _present(state: Dictionary) -> void:
 	var level := int(state.get("player", {}).get("map_level", 0))
 	map_layer.set_map_level(level)
 	entities.underground = level != 0
-	wildlife.visible = level == 0
+	wildlife.visible = level == 0 and not _windshield.visible
 	weather.update(get_process_delta_time(), state, entities.player_position(), level != 0)
 	holidays.update(get_process_delta_time(), state, view, level != 0, entities.pedestrian_positions())
 	map_layer.set_flash(state.get("speed_camera_flash"))
-	labels.update_view(get_viewport().get_canvas_transform(), map_layer.chunk_count(), level != 0)
+	labels.update_view(_view_transform(), map_layer.chunk_count(), level != 0 or _windshield.visible)  # the eye and chase cameras have no flat map to label
 	map_layer.set_obstacles(state.get("knocked_posts", []))
 	map_layer.set_knocked_trees(state.get("knocked_trees", []))  # the server fells them and sends the sound
 	map_layer.set_broken_hedges(state.get("broken_hedges", []))
@@ -1218,13 +1234,14 @@ func _present(state: Dictionary) -> void:
 	phone.protest_active = state.get("protest_active", false)
 	_home_view(state)
 	door_marks.show_doors(state.get("home_door", {}), entities.origin, camera.zoom.x)
+	door_marks.visible = door_marks.visible and not _windshield.visible
 	phone.show_phone(state.get("phone", {}))
 	phone.show_navigation(state.get("navigation", {}), hud.task_text(state.get("taxi", {}), hud.language))
 	_refresh_inspector(state)
 	var target: Dictionary = entities.current_target(state)
 	var target_screen := Vector2.ZERO
 	if not target.is_empty():
-		target_screen = get_viewport().get_canvas_transform() * MapMath.point(entities.origin, target["x"], target["y"])
+		target_screen = _view_transform() * MapMath.point(entities.origin, target["x"], target["y"])
 	var camera_world := Vector2(camera.position.x + entities.origin.x, entities.origin.y - camera.position.y)
 	nav_overlay.update_view({} if _windshield.visible else target,  # 3D views: the 2D-placed target arrow would point wrong
 		 target_screen, camera_world, state["player"].get("heading", 0.0))
@@ -1617,7 +1634,7 @@ func send(controls: Dictionary) -> void:
 	command["home_door"] = _home_door_pending
 	# The inspect panel's subject: the simulation sends residents for it alone (protocol.py compact rows).
 	command["inspect"] = {"kind": _focus["kind"], "id": _focus["id"]} if _focus.get("kind") in ["npc", "pedestrian"] and _focus.has("id") else null
-	var view := get_viewport().get_canvas_transform().affine_inverse() * get_viewport().get_visible_rect()
+	var view := _view_rect()
 	command["view_bounds"] = [view.position.x + entities.origin.x, entities.origin.y - view.end.y,
 		view.end.x + entities.origin.x, entities.origin.y - view.position.y]
 	_interact_pending = false
@@ -1745,16 +1762,12 @@ func _apply_bench_hide() -> void:
 			"precipitation": weather.precipitation.visible = false  # godot-final-06 attribution
 			"ripples": weather.ripples.visible = false
 			"buildings": map_layer._buildings.visible = false
-			"composite3d": if map_layer.buildings_3d:  # the 3D pass still renders (a hidden texture's viewport would skip it)
-				map_layer.buildings_3d._sprite.visible = false
-				map_layer.buildings_3d._view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 			"meshes3d": if map_layer.buildings_3d:  # the 3D pass with nothing to draw: its fixed cost
-				for node in map_layer.buildings_3d._view.get_children():
+				for node in map_layer.buildings_3d._world.get_children():
 					if node is MeshInstance3D:
 						node.visible = false
 			"buildings3d": if map_layer.buildings_3d:
-				map_layer.buildings_3d._sprite.visible = false
-				map_layer.buildings_3d._view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				map_layer.buildings_3d._world.visible = false
 			"night": night.visible = false
 			"pools": map_layer._pool_group.visible = false
 			"entities": entities.visible = false
