@@ -14,7 +14,7 @@
 ## windows, both seen by the one camera (godot-final-09: no second pass).
 extends Node2D
 
-const B25 := preload("res://buildings_25d.gd")  # colours, window rules, unit()
+const BS := preload("res://building_style.gd")
 const CameraModes := preload("res://camera_modes.gd")
 const RS := preload("res://render_style.gd")  # the puddles' colour
 const MOON_TEXTURE := preload("res://assets/moon/2k_moon.jpg")
@@ -644,7 +644,7 @@ func set_snow(cover: float) -> void:
 ## The lit windows' multiplier over their (warm, varied) vertex colours: at
 ## level 0 an ordinary window under the ambient light, at 1 their own light.
 static func lit_color(level: float, ambient := Color.WHITE) -> Color:
-	var dim := Color(B25.WINDOW.r / WINDOW_LIT_NIGHT.r * ambient.r, B25.WINDOW.g / WINDOW_LIT_NIGHT.g * ambient.g, B25.WINDOW.b / WINDOW_LIT_NIGHT.b * ambient.b)
+	var dim := Color(BS.WINDOW.r / WINDOW_LIT_NIGHT.r * ambient.r, BS.WINDOW.g / WINDOW_LIT_NIGHT.g * ambient.g, BS.WINDOW.b / WINDOW_LIT_NIGHT.b * ambient.b)
 	return dim.lerp(Color.WHITE, clampf(level, 0.0, 1.0))
 
 
@@ -2582,7 +2582,7 @@ static func lit_colors(lit: PackedVector3Array) -> PackedColorArray:
 	var colors := PackedColorArray()
 	colors.resize(lit.size())
 	for i in colors.size():
-		var shade := 0.82 + 0.18 * B25.unit(float(i / 6) * 0.61803 + lit[i - i % 6].x * 0.013)
+		var shade := 0.82 + 0.18 * BS.unit(float(i / 6) * 0.61803 + lit[i - i % 6].x * 0.013)
 		colors[i] = Color(WINDOW_LIT_NIGHT.r * shade, WINDOW_LIT_NIGHT.g * shade, WINDOW_LIT_NIGHT.b * shade)
 	return colors
 
@@ -2729,7 +2729,7 @@ static func _building(out: Dictionary, footprint: PackedVector2Array, style: Arr
 	var arena := style.size() > 7 and int(style[7]) == 1
 	var gabled := style.size() > 1 and int(style[1]) >= 1
 	var steep := style.size() > 1 and int(style[1]) == 2  # a church
-	var outward_sign := -1.0 if B25.signed_area(footprint) > 0.0 else 1.0
+	var outward_sign := -1.0 if BS.signed_area(footprint) > 0.0 else 1.0
 	if style.size() > 7 and int(style[7]) == 2:
 		_glasshouse(out, footprint, height, gabled, outward_sign)
 		return
@@ -2815,7 +2815,7 @@ const CRANE_YELLOW := Color8(235, 185, 30)
 const MIN_CRANE_SITE_M2 := 600.0
 
 static func _crane(out: Dictionary, site: PackedVector2Array, origin: Vector2) -> void:
-	if site.size() < 3 or absf(B25.signed_area(site)) < MIN_CRANE_SITE_M2:
+	if site.size() < 3 or absf(BS.signed_area(site)) < MIN_CRANE_SITE_M2:
 		return
 	var centre := Vector2.ZERO
 	for p in site:
@@ -2824,10 +2824,10 @@ static func _crane(out: Dictionary, site: PackedVector2Array, origin: Vector2) -
 	var reach := 0.0
 	for p in site:
 		reach = maxf(reach, centre.distance_to(p))
-	var seed := B25.unit(roundf(centre.x + origin.x) * 0.0007 + roundf(origin.y - centre.y) * 0.0011)
+	var seed := BS.unit(roundf(centre.x + origin.x) * 0.0007 + roundf(origin.y - centre.y) * 0.0011)
 	var height := 28.0 + 16.0 * seed
 	var jib := clampf(reach * 0.9, 18.0, 50.0)
-	var d := Vector2.from_angle(TAU * B25.unit(seed * 7.31 + 0.17))
+	var d := Vector2.from_angle(TAU * BS.unit(seed * 7.31 + 0.17))
 	_box(out, centre - d * 1.0, centre + d * 1.0, 1.0, 0.0, height + 3.0, CRANE_YELLOW)  # the mast
 	_box(out, centre, centre + d * jib, 0.7, height, height + 1.4, CRANE_YELLOW)  # the jib
 	_box(out, centre, centre - d * jib * 0.3, 0.8, height, height + 1.0, CRANE_YELLOW)  # the counter-jib
@@ -3313,8 +3313,6 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 		for end: Vector2 in net:
 			_box3d(out, "deck", end, 0.07, 0.0, 2.43, Color8(65, 85, 115))
 		_sloped_wall(out, net[0], net[1], 0.03, 1.43, 1.43, 1.0, Color8(55, 60, 65))
-	for sign: Vector2 in ground.get("sign_posts", []):  # the post; its readable face stays a 2D overlay
-		_box3d(out, "deck", sign, 0.04, 0.0, 2.2, Color8(110, 112, 115))
 	for pump: Array in ground.get("pumps", []):  # [position, along]
 		var along: Vector2 = pump[1]
 		_raised_polygon_at(out, "deck", PackedVector2Array([pump[0] - along * 0.4 - along.orthogonal() * 0.25, pump[0] + along * 0.4 - along.orthogonal() * 0.25,
@@ -3694,6 +3692,114 @@ static func signals_node(rows: Array) -> MeshInstance3D:
 				to_3d(p + side * 0.65, h + 0.095), to_3d(p - side * 0.65, h + 0.095),
 				SIGNAL_COLORS[k][0] if lit else SIGNAL_COLORS[k][1], to_3d(facing))
 	return _world_node(out)
+
+
+## A flat double-sided plate: `shape` in metres (right, up) around `centre`, `layer` lifts it off the plate behind.
+static func _plate(out: Dictionary, centre: Vector3, side: Vector3, normal: Vector3, shape: PackedVector2Array, color: Color, layer := 0) -> void:
+	for face in [1.0, -1.0]:
+		var c: Vector3 = centre + normal * 0.004 * layer * face
+		for i in shape.size():
+			var a: Vector2 = shape[i]
+			var b: Vector2 = shape[(i + 1) % shape.size()]
+			_tri(out, c, c + side * a.x + Vector3.UP * a.y, c + side * b.x + Vector3.UP * b.y, color, normal * face)
+
+
+static func _ngon(n: int, r: float, turn := 0.0) -> PackedVector2Array:
+	var shape := PackedVector2Array()
+	for i in n:
+		shape.append(Vector2.from_angle(turn + TAU * i / n) * r)
+	return shape
+
+
+static func _rect(w: float, h: float) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(-w, -h) / 2.0, Vector2(w, -h) / 2.0, Vector2(w, h) / 2.0, Vector2(-w, h) / 2.0])
+
+
+## Readable text on a plate, on both faces.
+static func _plate_text(root: Node3D, text: String, centre: Vector3, normal: Vector3, size: float, color: Color) -> void:
+	for face in [1.0, -1.0]:
+		var label := Label3D.new()
+		label.text = text
+		label.font_size = 64
+		label.pixel_size = size / 64.0
+		label.modulate = color
+		label.outline_size = 0
+		label.double_sided = false
+		var n: Vector3 = normal * face
+		label.transform = Transform3D(Basis(Vector3.UP.cross(n), Vector3.UP, n), centre + n * 0.02)
+		root.add_child(label)
+
+
+## Static signs and site furniture, rows [kind, position, direction, extra]: stop, yield, bus and taxi plates on poles,
+## speed cameras (extra: flashing), roadwork cones and barrier boards (extra: its length), fuel price pylons (extra: text).
+static func plates_node(rows: Array, grid := {}) -> Node3D:
+	var out := _empty_arrays()
+	var root := Node3D.new()
+	for row: Array in rows:
+		var kind: String = row[0]
+		var at: Vector2 = row[1]
+		var g := 0.0 if grid.is_empty() else ground_height(grid, at)  # on the terrain, as the trees and railings are
+		var f: Vector2 = row[2]
+		var normal := Vector3(f.x, 0.0, f.y)
+		var side := Vector3.UP.cross(normal)
+		var pole := Color8(70, 70, 70)
+		match kind:
+			"cone":
+				_car_box(out, at.x - 0.2, at.x + 0.2, at.y - 0.2, at.y + 0.2, g, g + 0.05, Color8(30, 30, 30))
+				_frustum(out, at, 0.14, 0.03, g + 0.05, g + 0.72, Color8(245, 105, 25))
+			"barrier":
+				var length: float = row[3]
+				var along := Vector3(f.x, 0.0, f.y)
+				for x: float in [-length * 0.45, length * 0.45]:
+					_car_box(out, at.x + f.x * x - 0.05, at.x + f.x * x + 0.05, at.y + f.y * x - 0.05, at.y + f.y * x + 0.05, g, g + 1.0, Color8(200, 200, 200))
+				var face := Vector3.UP.cross(along)
+				for k in 4:
+					var middle := to_3d(at + f * (-length * 0.5 + length * (k + 0.5) / 4.0), g + 0.85)
+					_plate(out, middle, along, face, _rect(length / 4.0, 0.3), Color8(235, 190, 35) if k % 2 == 0 else Color8(245, 245, 240))
+			"camera":
+				var housing := to_3d(at, g + 4.4)
+				_car_box(out, at.x - 0.05, at.x + 0.05, at.y - 0.05, at.y + 0.05, g, g + 4.6, Color8(48, 52, 56))
+				_car_box(out, at.x - 0.35, at.x + 0.35, at.y - 0.25, at.y + 0.25, g + 4.3, g + 4.9, Color8(35, 40, 44))
+				_plate(out, housing + normal * 0.36 + Vector3.UP * 0.3, side, normal, _ngon(8, 0.09), Color8(220, 45, 35))
+				if row[3]:
+					out["part_now"] = LAMP
+					_plate(out, housing + normal * 0.4 + Vector3.UP * 0.3, side, normal, _ngon(12, 0.45), Color8(255, 255, 235))
+					out["part_now"] = PAINT
+			"fuel":
+				_car_box(out, at.x - 0.08, at.x + 0.08, at.y - 0.08, at.y + 0.08, g, g + 5.4, pole)
+				var board := to_3d(at, g + 6.0)
+				var width := maxf(1.6, 0.17 * (row[3] as String).length())
+				_plate(out, board, side, normal, _rect(width + 0.2, 0.7), Color8(255, 205, 35))
+				_plate(out, board, side, normal, _rect(width, 0.5), Color8(15, 22, 25), 1)
+				_plate_text(root, row[3], board, normal, 0.3, Color8(255, 235, 120))
+			_:  # a plate on a 2.2 m pole
+				_car_box(out, at.x - 0.04, at.x + 0.04, at.y - 0.04, at.y + 0.04, g, g + 2.2, pole)
+				var plate := to_3d(at, g + 2.0)
+				match kind:
+					"stop":
+						_plate(out, plate, side, normal, _ngon(8, 0.32, TAU / 16.0), Color8(220, 30, 30))
+						_plate(out, plate, side, normal, _ngon(8, 0.29, TAU / 16.0), Color8(245, 245, 240), 1)
+						_plate(out, plate, side, normal, _ngon(8, 0.27, TAU / 16.0), Color8(220, 30, 30), 2)
+						_plate_text(root, "STOP", plate, normal, 0.2, Color8(250, 250, 248))
+					"yield":
+						var tip := PackedVector2Array([Vector2(-0.4, 0.3), Vector2(0.4, 0.3), Vector2(0.0, -0.4)])
+						_plate(out, plate, side, normal, tip, Color8(220, 30, 30))
+						_plate(out, plate, side, normal, PackedVector2Array([tip[0] * 0.62 + Vector2(0, 0.04), tip[1] * 0.62 + Vector2(0, 0.04), tip[2] * 0.62 + Vector2(0, 0.04)]), Color8(245, 245, 240), 1)
+					"bus":
+						_plate(out, plate, side, normal, _rect(0.7, 0.7), Color8(20, 80, 170))
+						_plate(out, plate, side, normal, _rect(0.66, 0.66), Color.WHITE, 1)
+						_plate(out, plate, side, normal, _rect(0.58, 0.58), Color8(20, 80, 170), 2)
+						_plate(out, plate, side, normal, _rect(0.42, 0.24), Color.WHITE, 3)
+						for x: float in [-0.14, 0.0, 0.14]:
+							_plate(out, plate + side * x + Vector3.UP * 0.04, side, normal, _rect(0.09, 0.08), Color8(20, 80, 170), 4)
+					"taxi":
+						_plate(out, plate, side, normal, _rect(0.9, 0.4), Color8(20, 20, 20))
+						_plate(out, plate, side, normal, _rect(0.84, 0.34), Color8(255, 205, 25), 1)
+						_plate_text(root, "TAXI", plate, normal, 0.26, Color8(20, 20, 20))
+	var node := _world_node(out)
+	if node != null:
+		root.add_child(node)
+	return root
 
 
 ## Live roadworks (entity_layer): a cone, a barrier board `length` long across the road.
@@ -4432,14 +4538,14 @@ const MACHINE_ROOM_MIN_AREA := 250.0
 
 static func _roof_details(out: Dictionary, footprint: PackedVector2Array, height: float, floors: int,
 		roof_color: Color, wall_color: Color, seed: float) -> void:
-	var area := absf(B25.signed_area(footprint))
+	var area := absf(BS.signed_area(footprint))
 	if area < 40.0:
 		return
 	var rim := roof_color.lerp(Color.WHITE, 0.18)
 	var inner_rings := Geometry2D.offset_polygon(footprint, -PARAPET_INSET_M)
 	if inner_rings.size() == 1 and inner_rings[0].size() == footprint.size():
 		var inner: PackedVector2Array = inner_rings[0]
-		var outward := -1.0 if B25.signed_area(footprint) > 0.0 else 1.0
+		var outward := -1.0 if BS.signed_area(footprint) > 0.0 else 1.0
 		var top := height + PARAPET_M
 		for i in footprint.size():
 			var a := footprint[i]
@@ -4471,13 +4577,13 @@ static func _roof_details(out: Dictionary, footprint: PackedVector2Array, height
 	if floors >= 3 and area >= MACHINE_ROOM_MIN_AREA:
 		var rooms := clampi(1 + int(area / 1500.0), 1, 3)
 		for k in rooms:
-			var offset := (float(k) - (rooms - 1) / 2.0) * extent * 0.9 / rooms + (B25.unit(seed + k * 2.3) - 0.5) * 3.0
-			var size := Vector2(4.0 + 2.0 * B25.unit(seed + k * 5.1), 3.0 + 1.5 * B25.unit(seed + k * 7.7))
+			var offset := (float(k) - (rooms - 1) / 2.0) * extent * 0.9 / rooms + (BS.unit(seed + k * 2.3) - 0.5) * 3.0
+			var size := Vector2(4.0 + 2.0 * BS.unit(seed + k * 5.1), 3.0 + 1.5 * BS.unit(seed + k * 7.7))
 			_roof_box(out, footprint, centre + along * offset, along, across, size, height, height + 2.8, box_color, wall_color)
 	var vents := clampi(int(area / 200.0), 0, 6)
 	for k in vents:
-		var at := centre + along * (B25.unit(seed + k * 3.3) - 0.5) * extent * 1.6 \
-			+ across * (B25.unit(seed + k * 4.9) - 0.5) * 6.0
+		var at := centre + along * (BS.unit(seed + k * 3.3) - 0.5) * extent * 1.6 \
+			+ across * (BS.unit(seed + k * 4.9) - 0.5) * 6.0
 		_roof_box(out, footprint, at, along, across, Vector2(1.1, 1.1), height, height + 1.0, box_color, wall_color)
 
 
@@ -4551,7 +4657,7 @@ static func _windows(out: Dictionary, a: Vector2, b: Vector2, normal: Vector2, h
 			var at := a + (b - a) * ((w + 1.0) / (count + 1.0))
 			var p0 := at - along * half
 			var p1 := at + along * half
-			var color: Color = B25.STOREFRONT if storefront else B25.WINDOW
+			var color: Color = BS.STOREFRONT if storefront else BS.WINDOW
 			var o := normal * WINDOW_OUT
 			_quad(out, to_3d(p0 + o, bottom), to_3d(p1 + o, bottom), to_3d(p1 + o, bottom + tall), to_3d(p0 + o, bottom + tall), color, to_3d(normal))
 			out["stats"]["windows"] += 1
@@ -4594,7 +4700,7 @@ static func window_count(length: float, category: int) -> int:
 
 
 static func unit_lit(seed: float, storefront: bool, category: int) -> bool:
-	return B25.unit(seed) < B25.LIT_PROBABILITY[2 if storefront else category if category == 1 else 0]
+	return BS.unit(seed) < BS.LIT_PROBABILITY[2 if storefront else category if category == 1 else 0]
 
 
 ## A door at each OSM entrance, on its nearest wall, one storey high.
@@ -4615,7 +4721,7 @@ static func _doors(out: Dictionary, footprint: PackedVector2Array, entrances: Ar
 		var foot := Geometry2D.get_closest_point_to_segment(at, a, b) + o
 		var half := clampf(a.distance_to(b) * 0.22, 0.33, 1.22) / 2.0
 		var top := minf(2.2, height / floors * 0.8)
-		_quad(out, to_3d(foot - along * half), to_3d(foot + along * half), to_3d(foot + along * half, top), to_3d(foot - along * half, top), B25.DOOR, to_3d(o))
+		_quad(out, to_3d(foot - along * half), to_3d(foot + along * half), to_3d(foot + along * half, top), to_3d(foot - along * half, top), BS.DOOR, to_3d(o))
 
 
 ## A simple pitched roof: the ridge along the longest edge's direction,
@@ -4648,7 +4754,7 @@ static func _gabled(out: Dictionary, footprint: PackedVector2Array, height: floa
 			for p in facet:
 				heights.append(height + rise * (1.0 - absf((p - centre).dot(normal)) / reach) if reach > 0.0 else height)
 			_polygon(out, facet, heights, shade)
-	var outward_sign := -1.0 if B25.signed_area(footprint) > 0.0 else 1.0
+	var outward_sign := -1.0 if BS.signed_area(footprint) > 0.0 else 1.0
 	var roof_at := func(p: Vector2) -> float: return height + rise * (1.0 - absf((p - centre).dot(normal)) / reach) if reach > 0.0 else height
 	for i in footprint.size():
 		var a := footprint[i]

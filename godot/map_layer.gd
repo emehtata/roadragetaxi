@@ -11,6 +11,7 @@ const Buildings3D := preload("res://buildings_3d.gd")
 const SNOW_REDRAW_CHUNKS_PER_FRAME := 2
 
 var origin := Vector2.ZERO
+static var test_speed_cameras: Array = []  # [id, x, y, heading] rows from a scenario ("test_speed_camera")
 var road_snow := 0.0
 var plowed_paths: Array = []
 var snowing := false
@@ -335,6 +336,9 @@ func add_chunk(message: Dictionary) -> bool:
 	var chunk_id: String = message["chunk_id"]
 	if _chunks.has(chunk_id):
 		return false
+	for camera: Array in test_speed_cameras:  # visual tests only: a camera at a mapped position, in its own 500 m cell
+		if chunk_id == "%d_%d" % [floori(camera[1] / 500.0), floori(camera[2] / 500.0)]:
+			message["speed_cameras"] = message.get("speed_cameras", []) + [camera]
 	var chunk := MapChunk.new()
 	chunk.name = "Chunk_" + chunk_id
 	chunk._building_view = building_view_centre

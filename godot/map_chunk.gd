@@ -35,6 +35,7 @@ const CANOPY_MARGIN_M := 3.5  # the canopy drawn past the forest outline: room f
 const RS := preload("res://render_style.gd")
 const Detail := preload("res://chunk_detail.gd")  # godot-16: the rest of the static world's drawing
 const B25 := preload("res://buildings_25d.gd")
+const BS := preload("res://building_style.gd")
 const B3 := preload("res://buildings_3d.gd")
 const Perf := preload("res://perf.gd")
 const BRIDGE_Z_MAX := 3
@@ -905,7 +906,6 @@ func _build_2_5d() -> void:
 			"props": _data.get("scenery_objects", []).filter(func(o): return B3.PROPS.has(str(o[2]))).map(
 				func(o): return [MapMath.point(_origin, o[0], o[1]), float(o[3]), str(o[2])] + ([float(o[4])] if (o[2] == "camper_van" or B3.GAP_KINDS.has(o[2])) and o.size() > 4 else [B3.PROPS["bench"][0], int(o[4])] if o[2] == "bench" and o.size() > 4 else [])),
 			"power_lines": _data.get("power_lines", []).map(func(line): return _points(line)),
-			"sign_posts": _data.get("signs", []).map(func(sign): return MapMath.point(_origin, sign[0], sign[1])),
 			"rail_lines": _data.get("railways", []).map(func(line): return _points(line)),
 			"shore_foam": _data.get("shore_waves", []).map(func(band): return [band["points"], float(band["distance"]) / SHALLOW_WATER_M]) \
 				if _season[0] < 1.0 else [],
@@ -1164,7 +1164,7 @@ func _buildings_ready(volumes: Dictionary) -> void:
 		add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD  # lit windows add light
 		_lit_windows.material = add
 		_lit_windows.visible = false
-		_add_layer(21, func(node: Node2D): _triangles(node, _volumes["lit_points"], _volumes["lit_indices"], B25.WINDOW_LIT), _lit_windows)
+		_add_layer(21, func(node: Node2D): _triangles(node, _volumes["lit_points"], _volumes["lit_indices"], BS.WINDOW_LIT), _lit_windows)
 	if _lit_windows != null:
 		_lit_windows.queue_redraw()
 		set_darkness(_darkness)
@@ -1174,7 +1174,7 @@ func _buildings_ready(volumes: Dictionary) -> void:
 		add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		_arena_windows.material = add
 		_arena_windows.visible = _arena_lights_on
-		_add_layer(21, func(node: Node2D): _triangles(node, _volumes["arena_points"], _volumes["arena_indices"], B25.WINDOW_LIT), _arena_windows)
+		_add_layer(21, func(node: Node2D): _triangles(node, _volumes["arena_points"], _volumes["arena_indices"], BS.WINDOW_LIT), _arena_windows)
 	if _arena_windows != null:
 		_arena_windows.queue_redraw()
 
@@ -1729,7 +1729,7 @@ func _draw_scenery(node: Node2D) -> void:
 	var shrubs := PackedVector2Array()
 	var in_3d := outdoor_3d and buildings_3d  # step 6: shrubs and props are 3D (_trees_3d, buildings_3d.props)
 	for obj in _data.get("scenery_objects", []):
-		if in_3d and (obj[2] == "shrub" or B3.PROPS.has(str(obj[2]))):
+		if in_3d and (obj[2] in ["shrub", "landmark"] or B3.PROPS.has(str(obj[2]))):  # a landmark's 3D shapes are buildings_3d._landmark
 			continue
 		if obj[2] == "shrub":
 			var at := MapMath.point(_origin, obj[0], obj[1])
@@ -2432,6 +2432,13 @@ func _draw_fuel_pumps(node: Node2D) -> void:
 ## Fuel station signs: a pin over the pumps and a
 ## board with the station's name and the simulation's price, in pixels.
 func _draw_fuel_boards(node: Node2D) -> void:
+	if outdoor_3d and buildings_3d:  # a price pylon over the pumps
+		var rows: Array = []
+		for station in _data["fuel_stations"]:
+			var along := Vector2(cos(station["angle"]), -sin(station["angle"]))
+			rows.append(["fuel", MapMath.point(_origin, station["x"], station["y"]) - along.orthogonal() * 2.5, along.orthogonal(), fuel_board_text(station)])
+		_set_dynamic_3d("fuel_boards", B3.plates_node(rows, ground_heights))
+		return
 	for station in _data["fuel_stations"]:
 		var at := MapMath.point(_origin, station["x"], station["y"])
 		node.draw_set_transform(at, 0.0, Vector2.ONE / _px_per_m)  # pixels from here on
@@ -2456,6 +2463,25 @@ static func fuel_board_text(station: Dictionary) -> String:
 ## Roadworks (barriers at both ends, cones between) and taxi stands
 ## (a yellow TAXI sign on a pole).
 func _draw_points(node: Node2D) -> void:
+	if outdoor_3d and buildings_3d:  # barriers and cones laid out as draw_roadwork does, taxi signs on poles
+		var rows: Array = []
+		for work in _data.get("roadworks", []):
+			var start := MapMath.point(_origin, work["start"][0], work["start"][1])
+			var end := MapMath.point(_origin, work["end"][0], work["end"][1])
+			var half := float(work["half_width_m"])
+			var closed: bool = work["lane_closed"]
+			var length := maxf(start.distance_to(end), 0.001)
+			var normal := (end - start).orthogonal() / length
+			for point in [start, end]:
+				rows.append(["barrier", point + normal * half * 0.5 if closed else point, normal, half if closed else half * 2.0])
+			var steps := maxi(2, int(length / 25.0))
+			for i in steps + 1:
+				rows.append(["cone", start.lerp(end, float(i) / steps) + (normal * half * 0.5 if closed else Vector2.ZERO), Vector2.RIGHT])
+		for stand in _data.get("taxi_stands", []):
+			rows.append(["taxi", MapMath.point(_origin, stand[0], stand[1]), Vector2.RIGHT])
+			rows.append(["taxi", MapMath.point(_origin, stand[0], stand[1]), Vector2.DOWN])
+		_set_dynamic_3d("points", B3.plates_node(rows, ground_heights))
+		return
 	for work in _data.get("roadworks", []):
 		draw_roadwork(node, MapMath.point(_origin, work["start"][0], work["start"][1]),
 			MapMath.point(_origin, work["end"][0], work["end"][1]), float(work["half_width_m"]), work["lane_closed"], _px_per_m)

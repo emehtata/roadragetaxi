@@ -13,6 +13,7 @@ const NightLayer := preload("res://night_layer.gd")
 const Labels := preload("res://labels.gd")
 const Detail := preload("res://chunk_detail.gd")
 const B25 := preload("res://buildings_25d.gd")
+const BS := preload("res://building_style.gd")
 const B3 := preload("res://buildings_3d.gd")
 const WildlifeLayer := preload("res://wildlife.gd")
 const Perf := preload("res://perf.gd")
@@ -928,9 +929,9 @@ func test_roof_snow() -> void:
 		var winter: Dictionary = B25.build([box], [style], Vector2.ZERO, Vector2.ZERO, 1.0)
 		var partial: Dictionary = B25.build([box], [style], Vector2.ZERO, Vector2.ZERO, 0.5)
 		check(summer.points == winter.points and summer.indices == winter.indices, "roof snow: 2D geometry stays the same")
-		check(Array(winter.colors).any(func(color): return color.is_equal_approx(B25.ROOF_SNOW)) and not Array(summer.colors).any(func(color): return color.is_equal_approx(B25.ROOF_SNOW)), "roof snow: both flat and pitched 2D roofs whiten")
-		check(partial.colors.has(Color8(92, 57, 48).lerp(B25.ROOF_SNOW, 0.5)), "roof snow: partial cover blends")
-		check(summer.colors.count(B25.WINDOW) == winter.colors.count(B25.WINDOW) and summer.lit_points == winter.lit_points, "roof snow: windows untouched")
+		check(Array(winter.colors).any(func(color): return color.is_equal_approx(BS.ROOF_SNOW)) and not Array(summer.colors).any(func(color): return color.is_equal_approx(BS.ROOF_SNOW)), "roof snow: both flat and pitched 2D roofs whiten")
+		check(partial.colors.has(Color8(92, 57, 48).lerp(BS.ROOF_SNOW, 0.5)), "roof snow: partial cover blends")
+		check(summer.colors.count(BS.WINDOW) == winter.colors.count(BS.WINDOW) and summer.lit_points == winter.lit_points, "roof snow: windows untouched")
 		var arrays: Dictionary = B3.build([box], [style], Vector2.ZERO)
 		check(arrays.roof_mask.size() == arrays.verts.size(), "roof snow: every 3D vertex carries its surface mask")
 		var masked := 0
@@ -3791,7 +3792,7 @@ func test_buildings_2_5d() -> void:
 static func _area(polygons: Array) -> float:
 	var total := 0.0
 	for polygon in polygons:
-		total += absf(B25.signed_area(polygon))
+		total += absf(BS.signed_area(polygon))
 	return total
 
 
@@ -3967,7 +3968,7 @@ func test_buildings_3d() -> void:
 	for v in gabled["verts"]:
 		ridge = maxf(ridge, v.y)
 	check(ridge > 10.0 and ridge <= 14.0, "a pitched roof rises above the walls")
-	check(B3.build([box], [[[92, 57, 48], 0, 10.0, [[10.0, -10.0]], [158, 105, 82], 3, 0]], Vector2.ZERO)["colors"].has(B25.DOOR), "a door at the entrance")
+	check(B3.build([box], [[[92, 57, 48], 0, 10.0, [[10.0, -10.0]], [158, 105, 82], 3, 0]], Vector2.ZERO)["colors"].has(BS.DOOR), "a door at the entrance")
 	# godot-23: the gables close the pitched roof. The ridge runs along x
 	# (the box's longest edge) at y = 5, so the two short walls get a peak.
 	var peaks := 0
@@ -4012,7 +4013,7 @@ func test_buildings_3d() -> void:
 	map.buildings_3d.set_light(1.0, Color(0.15, 0.2, 0.34))
 	check(B3._shared["lit"].albedo_color.is_equal_approx(Color.WHITE) and lit_instances.size() <= 1, "fully lit at night, whatever the ambient; one lit mesh per chunk")
 	var window := B3.lit_color(0.0, Color.WHITE) * B3.WINDOW_LIT_NIGHT
-	check(window.is_equal_approx(Color(B25.WINDOW.r, B25.WINDOW.g, B25.WINDOW.b) * Color.WHITE) or absf(window.r - B25.WINDOW.r) < 0.01, "at level 0 a lit window looks like an ordinary one (no pop)")
+	check(window.is_equal_approx(Color(BS.WINDOW.r, BS.WINDOW.g, BS.WINDOW.b) * Color.WHITE) or absf(window.r - BS.WINDOW.r) < 0.01, "at level 0 a lit window looks like an ordinary one (no pop)")
 	map.buildings_3d.set_light(0.0, Color.WHITE)
 	map.clear()
 	check(map.buildings_3d.instance_count() == 0, "a chunk's meshes go with it")

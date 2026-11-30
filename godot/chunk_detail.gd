@@ -520,6 +520,15 @@ static func draw_road_features(chunk, node: Node2D) -> void:
 ## Stop and yield signs and speed cameras, in pixels (scale
 ## with the zoom between 0.7 and 1.5); the flashing camera's flash.
 static func draw_signs(chunk, node: Node2D, flash_index) -> void:
+	if chunk.get_script().outdoor_3d and chunk.get_script().buildings_3d:
+		var rows: Array = []
+		for sign in chunk._data.get("signs", []):
+			rows.append(["stop" if sign[2] == "stop" else "yield", MapMath.point(chunk._origin, sign[0], sign[1]), Vector2(cos(sign[3]), -sin(sign[3]))])
+		for camera in chunk._data.get("speed_cameras", []):
+			rows.append(["camera", MapMath.point(chunk._origin, camera[1], camera[2]), Vector2(-cos(camera[3]), sin(camera[3])),
+				flash_index != null and int(flash_index) == int(camera[0])])
+		chunk._set_dynamic_3d("signs", B3.plates_node(rows, chunk.ground_heights))
+		return
 	var font := ThemeDB.fallback_font
 	var scale := clampf(chunk._px_per_m / 9.0, 0.7, 1.5)
 	for sign in chunk._data.get("signs", []):
@@ -569,6 +578,13 @@ static func draw_signs(chunk, node: Node2D, flash_index) -> void:
 
 ## Bus stops: the bay, a shelter, "BUS" along the road.
 static func draw_bus_stops(chunk, node: Node2D) -> void:
+	if chunk.get_script().outdoor_3d and chunk.get_script().buildings_3d:  # the bay and shelter are 3D ground; the sign plate stands here
+		var rows: Array = []
+		for stop in chunk._data.get("bus_stops", []):
+			if stop.has("sign"):
+				rows.append(["bus", MapMath.point(chunk._origin, stop["sign"][0], stop["sign"][1]), Vector2(cos(stop["angle"]), -sin(stop["angle"]))])
+		chunk._set_dynamic_3d("bus_signs", B3.plates_node(rows, chunk.ground_heights))
+		return
 	var font := ThemeDB.fallback_font
 	for stop in chunk._data.get("bus_stops", []):
 		var bay: PackedVector2Array = chunk._points(stop["bay"])

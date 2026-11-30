@@ -564,6 +564,8 @@ func _nature_profile_state(message: Dictionary) -> void:
 
 
 func _ready() -> void:
+	if scenario.has("test_speed_camera"):  # cameras only spawn at runtime; this adds one row client-side, no game rule changes
+		main.map_layer.get_script().test_speed_cameras = [[9999] + scenario["test_speed_camera"]]
 	if scenario.get("nature_profile",false): main.sim.state_received.connect(_nature_profile_state)
 	if scenario.has("street_broken"):main.sim.state_received.connect(_street_broken_state)
 	if scenario.has("indoor_hint") or scenario.get("snow_visibility", false) or scenario.get("nature_profile",false) or (scenario.has("binoculars") and scenario.has("resolution")):
@@ -697,6 +699,8 @@ func _process(delta: float) -> void:
 		if eye.has("pitch"):
 			Buildings3D.current.eye_pitch = float(eye["pitch"])
 		RenderingServer.viewport_set_measure_render_time(Buildings3D.current._view.get_viewport_rid(), true)
+	if scenario.get("hide_notice", false):  # a start/refuel hint would cover the world object under test
+		main.hud._notice.visible = false
 	main.speed_limiter = scenario.get("speed_limiter", true)  # false: the drive may exceed the street's limit
 	if scenario.get("lane_assist", false) and not _lane_assist_pressed and not main.entities.player_body().is_empty():
 		var lane_key := InputEventKey.new()  # K: "keep car on lane"
