@@ -1772,7 +1772,7 @@ func _save_game(done: Callable) -> void:
 		await get_tree().create_timer(0.1, true).timeout
 		waited += 0.1
 	sim.process_mode = mode
-	var ok := sim.save_count > before
+	var ok: bool = sim.save_count > before
 	if ok and _pause_shot != null:
 		var thumb := _pause_shot.duplicate() as Image
 		thumb.resize(THUMB_SIZE.x, THUMB_SIZE.y, Image.INTERPOLATE_BILINEAR)
