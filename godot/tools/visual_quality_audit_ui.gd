@@ -88,10 +88,10 @@ func small_components() -> void:
 		for code in codes.slice(offset,offset+3):rows.append({'id':'audit','code':code,'text':[]})
 		signs.show_state(rows,'en');await shot('A-269','warning_codes_'+str(offset),signs)
 	signs.show_state([{'speed_limit_kmh':60,'text':['[tie_4] Audit message']},{'code':'999','text':['Unknown warning branch']}],'en');await shot('A-269','electronic_speed_text_unknown',signs);signs.free()
-	var doors:=preload('res://door_marks.gd').new();root.add_child(doors);doors.position=Vector2(400,300)
+	var doors:=preload('res://door_marks.gd').new();root.add_child(doors)
 	for home in [false,true]:
 		for available in [false,true]:
-			doors.show_doors({'doors':[[0,0,0,home]],'available':available},Vector2.ZERO,1);doors._time=.4
+			doors.show_doors({'doors':[[0,0,0,home]],'available':available},Vector2.ZERO,preload('res://world_camera.gd').affine(Transform2D(0.0,Vector2.ONE,0.0,Vector2(400,300))));doors._time=.4
 			await shot('A-270','door_home_%s_available_%s' % [home,available],doors)
 	doors.free()
 	var browser:=OfflineMap.new();root.add_child(browser);browser.position=Vector2(40,60);browser.size=Vector2(720,440);browser.set_process(false);browser.show_point(65.012,25.47)
@@ -109,7 +109,7 @@ func labels_and_route() -> void:
 	world._chunks={'audit':chunk}
 	var labels:=preload('res://labels.gd').new();root.add_child(labels);labels.size=Vector2(800,600);labels.map_layer=world
 	for mode in [1,2]:
-		labels.mode=mode;labels.update_view(Transform2D(0,Vector2(400,300)),1,false)
+		labels.mode=mode;labels.update_view(preload('res://world_camera.gd').affine(Transform2D(0,Vector2(400,300))),1,false)
 		await shot('A-272','labels_mode_'+str(mode),labels)
 	labels.free();chunk._wet.free();chunk._puddles.free();chunk.free();world.free()
 	viewport=SubViewport.new();viewport.size=Vector2i(800,600);viewport.own_world_3d=true;viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS;root.add_child(viewport)

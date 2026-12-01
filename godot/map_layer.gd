@@ -441,12 +441,19 @@ func set_knocked_trees(trees: Array) -> void:
 ## A post hit hard lies bent over the way the taxi went
 ## (a street lamp 4 m, a bollard 0.9 m).
 func _draw_knocked_posts() -> void:
-	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
-		return
+	var fx = buildings_3d.fx("knocked_posts") if Buildings3D.opaque and buildings_3d != null else null
+	if fx != null:
+		fx.clear()
 	for post in knocked.values():
 		var at := MapMath.point(origin, post[0], post[1])
 		var length := 4.0 if post[3] == "street_lamp" else 0.9
-		_knocked_posts.draw_line(at, at + Vector2(cos(post[2]), -sin(post[2])) * length, Color8(88, 90, 92), maxf(2.0 / px_per_m, 0.25))
+		var end := at + Vector2(cos(post[2]), -sin(post[2])) * length
+		if fx != null:  # lying on the ground the way the taxi went
+			fx.line(Buildings3D.to_3d(at, deck_height(at, 0, false) + 0.15), Buildings3D.to_3d(end, deck_height(end, 0, false) + 0.15), 0.25, Color8(88, 90, 92))
+		else:
+			_knocked_posts.draw_line(at, end, Color8(88, 90, 92), maxf(2.0 / px_per_m, 0.25))
+	if fx != null:
+		fx.commit()
 
 
 func set_fields_frozen(frozen: bool) -> void:

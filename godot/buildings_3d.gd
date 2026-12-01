@@ -341,6 +341,16 @@ func world_to_screen(p: Vector2, elevation := 0.0) -> Vector2:
 	return Vector2.INF if _camera.is_position_behind(at) else _camera.unproject_position(at)
 
 
+## Where a marker `height` metres above the ground under the camera shows on screen
+## (Vector2.INF behind the camera): what labels, door marks, the target arrow and picking
+## project through, in every camera. They are screen-space overlays, drawn over the world
+## by design (docs/architecture/world-markers.md): not depth tested, but culled behind the camera.
+## Picking supplies the body's own deck/rail elevation instead of the camera's ground plane.
+func project_marker(p: Vector2, height := 0.0, elevation := NAN) -> Vector2:
+	var ground := elevation if is_finite(elevation) else windshield_elevation if windshield_on else ground_elevation
+	return world_to_screen(p, ground + height)
+
+
 ## The layer point under a screen pixel on the ground plane `elevation`, Vector2.INF above the horizon.
 func screen_to_world(screen: Vector2, elevation := 0.0) -> Vector2:
 	var origin := _camera.project_ray_origin(screen)
@@ -400,6 +410,17 @@ static func top_camera_position(centre: Vector2, height: float, ground: float) -
 
 static func to_3d(p: Vector2, height := 0.0) -> Vector3:
 	return Vector3(p.x, height, p.y)
+
+
+var _fx := {}
+
+
+## The named effect batch in the shared world (world_fx_3d.gd), made on first use.
+func fx(batch: String, additive := false) -> Node:
+	if not _fx.has(batch):
+		_fx[batch] = preload("res://world_fx_3d.gd").make(additive)
+		_world.add_child(_fx[batch])
+	return _fx[batch]
 
 
 ## Follow the 2D camera: same centre, same metres per screen pixel.
@@ -975,7 +996,7 @@ var _tracks := {}  # the owner's instance id -> MeshInstance3D
 static var _track_material: StandardMaterial3D = null
 
 
-func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, width: float) -> void:
+func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, width: float, height := Callable()) -> void:
 	var id := owner.get_instance_id()
 	if not _tracks.has(id):
 		if _track_material == null:
@@ -983,6 +1004,7 @@ func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, w
 			_track_material.vertex_color_use_as_albedo = true
 			_track_material.vertex_color_is_srgb = true
 			_track_material.roughness = 0.9
+			_track_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var node := MeshInstance3D.new()
 		node.material_override = _track_material
 		node.layers = LAYER_BUILDINGS
@@ -995,7 +1017,18 @@ func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, w
 		if lines[i].distance_squared_to(lines[i + 1]) > 1e-6:
 			var along := (lines[i + 1] - lines[i]).normalized()
 			var side := Vector2(-along.y, along.x) * width * 0.5
-			_ground_quad(out, lines[i] - side, lines[i + 1] - side, lines[i + 1] + side, lines[i] + side, TRACK_M, colors[i / 2])
+			if height.is_valid():  # on the road at its own height (DEM ground, bridge deck): a flat 4 cm strip sank under the terrain
+				var corners := [lines[i] - side, lines[i + 1] - side, lines[i + 1] + side, lines[i] + side]
+				var up := [float(height.call(lines[i])) + TRACK_M, float(height.call(lines[i + 1])) + TRACK_M]
+				var raised := PackedVector3Array()
+				for k in 4:
+					raised.append(to_3d(corners[k], up[0] if k in [0, 3] else up[1]))
+				for tri in [[0, 1, 2], [0, 2, 3]]:
+					for k in tri:
+						out["ground"].append(raised[k])
+						out["ground_colors"].append(colors[i / 2])
+			else:
+				_ground_quad(out, lines[i] - side, lines[i + 1] - side, lines[i + 1] + side, lines[i] + side, TRACK_M, colors[i / 2])
 	var mesh: MeshInstance3D = _tracks[id]
 	mesh.mesh = _mesh(out["ground"], out["ground_colors"]) if not out["ground"].is_empty() else null
 	mesh.transparency = 1.0 - owner.modulate.a

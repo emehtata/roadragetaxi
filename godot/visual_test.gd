@@ -625,6 +625,21 @@ func _ready() -> void:
 			if absi(hash(id)) % 8 == 4: break
 		main.entities.extra_pedestrians = [{"id":id,"x":at.x,"y":at.y,"heading":float(scenario["pose"][2])+PI-0.25,
 			"color":[65,125,190],"radius_m":0.45,"gender":"female","animation_state":"standing","pose":"standing_1"}]
+	if scenario.get("held_props", false):  # phase 4: a row of figures across the street ahead, each with a held prop or rage
+		var kinds := [{"bottle": true, "drinking": true}, {"activity": "ice_hockey", "stick_swing": 0.5}, {"activity": "tennis", "stick_swing": 0.5},
+			{"golf": {"club": "driver", "phase": "swing", "swing": 0.4, "holed": false, "ball": [0.0, 0.0, 0.0], "pin": [0.0, 0.0]}}, {"activity": "brawl", "stick_swing": 1.0, "rage": 0.9}, {"activity": "brawl", "rage": 0.45}]
+		var props: Array = []
+		for i in kinds.size():
+			var spot := _on_road(7.0 + (i % 2) * 2.0, -4.0 + i * 1.6)
+			var ped := {"id": "held_%d" % i, "x": spot.x, "y": spot.y, "heading": float(scenario["pose"][2]) + PI - 0.25, "color": [65 + i * 25, 125, 190 - i * 20],
+				"radius_m": 0.45, "animation_state": "standing", "pose": "standing_1"}
+			ped.merge(kinds[i].duplicate(true))
+			if ped.has("golf"):  # ball at the figure's feet, the pin 12 m on
+				var pin := _on_road(19.0, -4.0 + i * 1.6)
+				ped["golf"]["ball"] = [spot.x + 0.6, spot.y, 0.0]
+				ped["golf"]["pin"] = [pin.x, pin.y]
+			props.append(ped)
+		main.entities.extra_pedestrians = props
 	if scenario.get("coach_roof_vent", false):
 		var at := _on_road(18.0, 0.9)
 		main.entities.extra_trains = [{"id":"vqa_coach_vent","name":"train coach","width_m":2.89,"state":"STOPPED","speed":0.0,"line":"",
@@ -1671,9 +1686,23 @@ func check() -> Array:
 		missing.append("road wetness %.2f, the scenario needs %s" % [float(weather.get("wetness", -1.0)), wet])
 	if driving:
 		return missing
-	if scenario.has("camera_at"):  # the camera held on a map point (server x, y), the vehicle elsewhere
-		var look := MapMath.point(main.entities.origin, scenario["camera_at"][0], scenario["camera_at"][1])
+	var fare_target: Dictionary = main.entities.current_target(main.entities.shown_state()) if scenario.get("camera_target", false) else {}
+	if scenario.get("camera_target", false) and fare_target.is_empty():
+		missing.append("no fare target yet")
+	elif scenario.get("camera_ghost", false) and main.holidays.ghosts.is_empty():
+		missing.append("no Halloween ghost yet")
+	elif scenario.get("camera_train", false) and main.entities.shown_state().get("trains", []).is_empty():
+		missing.append("no train yet")
+	elif scenario.has("camera_at") or not fare_target.is_empty() or scenario.get("camera_ghost", false) or scenario.get("camera_train", false):  # the camera held on a map point (server x, y), the vehicle elsewhere; camera_target: on the fare's target; camera_ghost: on the first ghost
+		var look: Vector2 = MapMath.point(main.entities.origin, main.entities.shown_state()["trains"][0]["cars"][0][0], main.entities.shown_state()["trains"][0]["cars"][0][1]) if scenario.get("camera_train", false) \
+			else main.holidays.ghosts[0] if scenario.get("camera_ghost", false) \
+			else MapMath.point(main.entities.origin, fare_target["x"], fare_target["y"]) if not fare_target.is_empty() \
+			else MapMath.point(main.entities.origin, scenario["camera_at"][0], scenario["camera_at"][1])
 		main._focus = {"kind": "pan", "position": look}
+		if scenario.get("camera_train", false):
+			main.camera.zoom = Vector2.ONE * 12.0  # a coach is ~25 m: about 300 px
+		if scenario.get("camera_ghost", false):  # the sky was wide enough to spawn one; now close on it
+			main.camera.zoom = Vector2.ONE * 30.0
 		missing.append_array(_check_map(look))
 		if main.camera.position.distance_to(look) > 0.5:
 			missing.append("camera not on camera_at yet")
@@ -1685,6 +1714,56 @@ func check() -> Array:
 		missing.append("windshield view not active yet")
 	if scenario.get("requires", {}).get("route_3d", false) and (main.map_layer.buildings_3d == null or not main.map_layer.buildings_3d.route_3d.visible):
 		missing.append("no navigation route in the 3D view yet")
+	if scenario.get("tracks_fixture", false):  # phase 4: two laid trails on the real street ahead (the server lays them only while skidding or on soft ground)
+		var layer = main.entities
+		if layer._trails.is_empty() and not main.entities.shown_state().is_empty():
+			for lane in [[-1.2, "snow"], [1.2, "dirt"]]:
+				var points: Array = []
+				for k in 40:
+					var world := _on_road(4.0 + k * 0.8, float(lane[0]))
+					points.append([MapMath.point(layer.origin, world.x, world.y), float(scenario["pose"][2]), 1.0, false, 0.0])
+				layer._new_trail(lane[1], points)
+				layer._trails[-1][2].queue_redraw()
+		var shown := false
+		var b3t = main.map_layer.buildings_3d
+		var screen := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size).grow(-20.0)
+		for strip in (b3t._tracks.values() if b3t != null else []):
+			if strip.mesh != null and strip.visible and strip.transparency < 0.5:
+				var corners: PackedVector3Array = strip.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				var inside := 0
+				for corner in corners:
+					if not b3t._camera.is_position_behind(corner) and screen.has_point(b3t._camera.unproject_position(corner)):
+						inside += 1
+				shown = shown or inside >= 6  # track strips (two triangles per segment) really on the screen
+		if not shown:
+			missing.append("no tyre tracks on the screen yet")
+	for batch in scenario.get("requires", {}).get("world_fx", []):  # phase 4: this effect is standing in the shared 3D world
+		var b3 = main.map_layer.buildings_3d
+		if b3 == null or not b3.fx(str(batch)).visible:
+			missing.append("no %s effect in the 3D world yet (yards %d, houses %d, poles %d, bonfires %d, sites %d)" % [batch, main.holidays.yards.size(), main.holidays.houses.size(), main.holidays.poles.size(), main.holidays.bonfires.size(), main.holidays.sites.size()])
+		else:  # and some of it in front of the camera, on the screen
+			var rect := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size).grow(-40.0)
+			var points: PackedVector3Array = b3.fx(str(batch))._v
+			var stride := maxi(1, points.size() / 4000)
+			var shown := false
+			for i in range(0, points.size(), stride):
+				if not b3._camera.is_position_behind(points[i]) and rect.has_point(b3._camera.unproject_position(points[i])):
+					shown = true
+					break
+			if not shown:
+				missing.append("%s effect not on the screen yet (first object %s m from the camera)" % [batch, "none" if points.is_empty() else str((points[0] - b3._camera.global_position).snapped(Vector3.ONE * 0.1))])
+	if scenario.get("requires", {}).get("labels_drawn", false) and not (main.labels.visible and main.labels.mode > 0 and main.labels._project.is_valid()):
+		missing.append("no map labels shown yet")
+	if scenario.get("requires", {}).get("door_marks", false):
+		var door_rect := Rect2(Vector2.ZERO, main.get_viewport().get_visible_rect().size).grow(-60.0)
+		var seen_doors := 0
+		for door in main.door_marks.doors:
+			var door_at: Vector2 = main._projector().call(door[0], 1.0)
+			if door_at != Vector2.INF and door_rect.has_point(door_at):
+				seen_doors += 1
+		if seen_doors == 0:
+			var nearest := "none" if main.door_marks.doors.is_empty() else str(main.door_marks.doors[0][0] - main.camera.position)
+			missing.append("no house door mark on the screen yet (nearest door %s m from the camera)" % nearest)
 	if scenario.get("requires", {}).get("phone_offers", false) and (not main.phone.is_open or main.phone.items.is_empty()):
 		missing.append("no ride offers on the open phone yet")
 	if _switch_i < scenario.get("switch", []).size():

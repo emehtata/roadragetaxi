@@ -43,5 +43,8 @@ func test_single_world_and_camera_modes() -> void:
 	layer.windshield_on = false
 	for name in WATCHED:
 		var text := FileAccess.get_file_as_string("res://" + name)
-		for banned in ["get_canvas_transform", "get_camera_2d", "Camera2D", "get_screen_center_position"]:
+		for banned in ["get_canvas_transform", "get_camera_2d", "Camera2D", "get_screen_center_position", "has no 3D form yet"]:
 			check(not text.contains(banned), "%s has no %s" % [name, banned])
+	for name in ["door_marks.gd", "map_layer.gd"]:  # phase 4: markers are screen-space Controls placed by the Camera3D; no overlay is dropped
+		var text := FileAccess.get_file_as_string("res://" + name)
+		check(not text.contains("has no 3D form yet") and not text.contains("extends Node2D") or name == "map_layer.gd", "%s: no dropped overlays, no world canvas marker" % name)

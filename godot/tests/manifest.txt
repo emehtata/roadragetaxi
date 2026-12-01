@@ -16,6 +16,8 @@ res://tests/dem_terrain.gd
 res://tests/camera_modes.gd
 res://tests/world_projection.gd
 res://tests/world_render_contract.gd
+res://tests/world_markers.gd
+res://tests/world_render_lifecycle.gd
 res://tests/walk_camera_keys.gd
 res://tests/binoculars.gd
 res://tests/speed_bump_surface.gd

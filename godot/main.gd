@@ -185,7 +185,8 @@ func _ready() -> void:
 		$Ui.add_child(coach)
 	add_child(home_walk)
 	add_child(home_first_person)
-	add_child(door_marks)
+	$Ui.add_child(door_marks)  # a screen-space world marker, under the HUD
+	$Ui.move_child(door_marks, labels.get_index() + 1)
 	add_child(weather)
 	add_child(wildlife)
 	add_child(animal_audio)
@@ -589,7 +590,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_focus = entities.entity_at(event.position, _view_transform())
+			_focus = entities.entity_at(event.position, _projector())
 			_inspect_panel.visible = not _focus.is_empty()
 			get_viewport().set_input_as_handled()
 			return
@@ -680,6 +681,37 @@ func _camera_lead(delta: float) -> Vector2:
 ## the legacy 2D view.
 func _view_transform() -> Transform2D:
 	return camera.screen_transform(get_viewport().get_visible_rect().size)
+
+
+## Layer point (+ metres up) -> screen through the live 3D camera: what labels, door marks, the
+## target arrow and picking use, in every camera. The flat affine only before the first 3D frame.
+func _projector() -> Callable:
+	var b3 = map_layer.buildings_3d
+	if b3 != null and Buildings3DScript.view_height > 0.0:
+		return Callable(b3, "project_marker")
+	return preload("res://world_camera.gd").affine(_view_transform())
+
+
+## What the camera's view looks like, coarsely: labels redraw when it changes.
+func _view_key() -> Array:
+	var b3 = map_layer.buildings_3d
+	if b3 == null or b3._camera == null:
+		return [camera.position.snapped(Vector2.ONE * 2.0), camera.zoom]
+	var pose: Transform3D = b3._camera.global_transform
+	return [Vector3i((pose.origin / 2.0).floor()), Vector3i((pose.basis.get_euler() * 50.0).round()), snappedf(b3._camera.fov, 0.1)]
+
+
+## Which way the edge arrow points, counter-clockwise from screen right, for a target at `at`: from
+## the camera's own right and up axes, so it is right in the chase and eye views, behind the camera
+## included (pointing down).
+func _target_angle(at: Vector2) -> float:
+	var b3 = map_layer.buildings_3d
+	if b3 == null or Buildings3DScript.view_height <= 0.0:
+		return NAN
+	var local: Vector3 = b3._camera.global_transform.affine_inverse() * Buildings3DScript.to_3d(at, b3.windshield_elevation if b3.windshield_on else b3.ground_elevation)
+	if local.z > 0.0:  # behind the camera
+		return atan2(-1.0, clampf(local.x * 0.1, -3.0, 3.0))
+	return atan2(local.y, local.x)
 
 
 func _view_rect() -> Rect2:
@@ -984,8 +1016,8 @@ func _process(delta: float) -> void:
 	entities.px_per_m = camera.zoom.x
 	nav_overlay.show_route = phone.is_open and phone.busy
 	entities.show_route = nav_overlay.show_route
-	if map_layer.buildings_3d != null:  # the route on the road in 1/3, driving only (the top-down map draws its own)
-		map_layer.buildings_3d.route_3d.show_route(entities._route_source, entities.route_for(state) if _windshield.visible and not walk_eye else PackedVector2Array(),
+	if map_layer.buildings_3d != null:  # the route on the road, in every camera but the on-foot eye
+		map_layer.buildings_3d.route_3d.show_route(entities._route_source, entities.route_for(state) if not walk_eye else PackedVector2Array(),
 			entities.route_layers, map_layer.deck_height, map_layer.chunk_count(), entities.route_tint(entities.ambient))
 	if _selftest and _selftest_start != Vector2.INF and _selftest_time > 0.5:
 		var raw: float = entities.now()
@@ -1160,6 +1192,7 @@ func _present(state: Dictionary) -> void:
 	moon_grey.environment.adjustment_enabled = grey > 0.01
 	moon_grey.environment.adjustment_saturation = 1.0 - grey
 	entities.ambient = ambient
+	holidays.ambient = ambient
 	night.ambient = ambient
 	entities.reflectors_on = typeof(calendar) == TYPE_DICTIONARY and calendar.get("sun_altitude_deg", 90.0) < -7.5
 	var night_started := Time.get_ticks_usec()
@@ -1224,7 +1257,7 @@ func _present(state: Dictionary) -> void:
 	weather.update(get_process_delta_time(), state, entities.player_position(), level != 0)
 	holidays.update(get_process_delta_time(), state, view, level != 0, entities.pedestrian_positions())
 	map_layer.set_flash(state.get("speed_camera_flash"))
-	labels.update_view(_view_transform(), map_layer.chunk_count(), level != 0 or _windshield.visible)  # the eye and chase cameras have no flat map to label
+	labels.update_view(_projector(), map_layer.chunk_count(), level != 0, _view_key())
 	map_layer.set_obstacles(state.get("knocked_posts", []))
 	map_layer.set_knocked_trees(state.get("knocked_trees", []))  # the server fells them and sends the sound
 	map_layer.set_broken_hedges(state.get("broken_hedges", []))
@@ -1233,18 +1266,19 @@ func _present(state: Dictionary) -> void:
 		phone.set_game_seconds(float(state["game_time_seconds"]))
 	phone.protest_active = state.get("protest_active", false)
 	_home_view(state)
-	door_marks.show_doors(state.get("home_door", {}), entities.origin, camera.zoom.x)
-	door_marks.visible = door_marks.visible and not _windshield.visible
+	door_marks.show_doors(state.get("home_door", {}), entities.origin, _projector())
 	phone.show_phone(state.get("phone", {}))
 	phone.show_navigation(state.get("navigation", {}), hud.task_text(state.get("taxi", {}), hud.language))
 	_refresh_inspector(state)
 	var target: Dictionary = entities.current_target(state)
 	var target_screen := Vector2.ZERO
+	var target_angle := NAN
 	if not target.is_empty():
-		target_screen = _view_transform() * MapMath.point(entities.origin, target["x"], target["y"])
+		var target_at := MapMath.point(entities.origin, target["x"], target["y"])
+		target_screen = _projector().call(target_at)
+		target_angle = _target_angle(target_at)
 	var camera_world := Vector2(camera.position.x + entities.origin.x, entities.origin.y - camera.position.y)
-	nav_overlay.update_view({} if _windshield.visible else target,  # 3D views: the 2D-placed target arrow would point wrong
-		 target_screen, camera_world, state["player"].get("heading", 0.0))
+	nav_overlay.update_view(target, target_screen, camera_world, state["player"].get("heading", 0.0), target_angle)
 	if debug_label.visible:
 		_update_debug(state)
 

@@ -126,6 +126,8 @@ func update(delta: float, state: Dictionary, taxi: Vector2, underground: bool) -
 		ripples.visible = ripples_enabled and kind != "" and wetness > 0.0  # ambient ripples only while it falls
 		if ripples.visible:
 			ripples.queue_redraw()
+		elif _fx("ripples") != null:
+			_fx("ripples").commit()
 	var player: Dictionary = state.get("player", {}) if state.get("player") is Dictionary else {}
 	var speed := absf(float(player.get("speed", 0.0)))
 	var probe := maxf(float(player.get("length_m", 4.4)), float(player.get("width_m", 1.8))) * 0.5
@@ -142,6 +144,8 @@ func update(delta: float, state: Dictionary, taxi: Vector2, underground: bool) -
 		splash_node.visible = not splashes.is_empty() or not mud.is_empty()
 		if splash_node.visible:
 			splash_node.queue_redraw()
+		elif _fx("splashes") != null:
+			_fx("splashes").commit()
 	Perf.add("weather", Time.get_ticks_usec() - started)
 
 
@@ -241,11 +245,10 @@ static func ripple(spot: Dictionary, wetness: float, now: float) -> Array:
 
 
 func _draw_ripples() -> void:
-	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
-		return
 	var started := Time.get_ticks_usec()
 	_ripple_points.clear()
 	_ripple_colors.clear()
+	var fx = _fx("ripples")
 	var view := _view()
 	for chunk in map_layer._chunks.values():
 		if not chunk._bounds_rect.intersects(view):
@@ -256,8 +259,10 @@ func _draw_ripples() -> void:
 					continue
 				var ring := ripple(spot, chunk._wetness, clock)
 				if not ring.is_empty():
-					_ring(spot["at"], ring[0], Color(RIPPLE_COLOR, ring[1]))
-	if not _ripple_points.is_empty():
+					_ring(spot["at"], ring[0], Color(RIPPLE_COLOR, ring[1]), fx)
+	if fx != null:
+		fx.commit()
+	elif not _ripple_points.is_empty():
 		ripples.draw_multiline_colors(_ripple_points, _ripple_colors, RING_WIDTH_PX / map_layer.px_per_m)
 		draw_calls += 1
 	Perf.add("weather_draw_ripples", Time.get_ticks_usec() - started)
@@ -299,11 +304,12 @@ static func splash_ring(splash: Array) -> Array:
 func _draw_splashes() -> void:
 	_ripple_points.clear()
 	_ripple_colors.clear()
+	var fx = _fx("splashes")
 	for splash in splashes:
 		var ring := splash_ring(splash)
 		if ring[1] > 0.0:
-			_ring(splash[0], ring[0], Color(SPLASH_COLOR, ring[1]))
-	if not _ripple_points.is_empty():
+			_ring(splash[0], ring[0], Color(SPLASH_COLOR, ring[1]), fx)
+	if fx == null and not _ripple_points.is_empty():
 		splash_node.draw_multiline_colors(_ripple_points, _ripple_colors, RING_WIDTH_PX / map_layer.px_per_m)
 		draw_calls += 1
 
@@ -313,11 +319,32 @@ func _draw_splashes() -> void:
 		var sand: bool = clump[4]
 		var size: float = clump[3] * (1.0 + 2.0 * progress if sand else 1.0)
 		var color := Color(0.78, 0.67, 0.43, 0.75 * (1.0 - progress)) if sand else Color(0.32, 0.19, 0.08, 1.0 - progress)
-		splash_node.draw_circle(at, maxf(1.5 / map_layer.px_per_m, size), color)
+		if fx != null:  # a clump in the air: it flies up and falls (the 2D offset was the same arc in height)
+			fx.disc(Vector3(at.x, _ground(clump[0]) + 2.6 * progress * (1.0 - progress) + 0.1, clump[0].y), maxf(0.12, size * 0.5), color, 8)
+		else:
+			splash_node.draw_circle(at, maxf(1.5 / map_layer.px_per_m, size), color)
 		draw_calls += 1
+	if fx != null:
+		fx.commit()
 
 
-func _ring(at: Vector2, radius: float, color: Color) -> void:
+## The shared world's effect batch `name` (cleared), or null in the legacy canvas view.
+func _fx(batch: String) -> Node:
+	if not Buildings3D.opaque or Buildings3D.current == null:
+		return null
+	var fx: Node = Buildings3D.current.fx(batch)
+	fx.clear()
+	return fx
+
+
+func _ground(at: Vector2) -> float:
+	return float(map_layer.deck_height(at, 0)) if map_layer != null and map_layer.has_method("deck_height") else 0.0
+
+
+func _ring(at: Vector2, radius: float, color: Color, fx: Node = null) -> void:
+	if fx != null:
+		fx.ring(Vector3(at.x, _ground(at) + 0.06, at.y), radius, 0.1, color, RING_SEGMENTS)
+		return
 	for i in RING_SEGMENTS:
 		_ripple_points.append(at + Vector2.from_angle(TAU * i / RING_SEGMENTS) * radius)
 		_ripple_points.append(at + Vector2.from_angle(TAU * (i + 1) / RING_SEGMENTS) * radius)

@@ -15,6 +15,7 @@ var _target: Dictionary = {}
 var _target_screen := Vector2.ZERO  # target position on screen
 var _camera_world := Vector2.ZERO  # world metres at the screen centre
 var _heading := 0.0
+var _screen_angle := NAN  # which way the edge arrow points on screen (the camera's view); NAN: the map direction
 var language := "en"
 
 
@@ -31,7 +32,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Called each frame by main.gd: the target, where it is on screen, where
 ## the camera is in the world, and the taxi's heading.
-func update_view(target: Dictionary, target_screen: Vector2, camera_world: Vector2, heading: float) -> void:
+func update_view(target: Dictionary, target_screen: Vector2, camera_world: Vector2, heading: float, screen_angle := NAN) -> void:
+	_screen_angle = screen_angle
 	var had_target := not _target.is_empty()
 	_target = target
 	_target_screen = target_screen
@@ -64,7 +66,7 @@ func _draw() -> void:
 	if not _target.is_empty() and not on_screen(_target_screen, size):
 		var color := RS.PICKUP if _target["is_pickup"] else RS.DROPOFF
 		var delta := Vector2(_target["x"], _target["y"]) - _camera_world
-		var angle := atan2(delta.y, delta.x)
+		var angle := atan2(delta.y, delta.x) if is_nan(_screen_angle) else _screen_angle
 		var at := edge_point(angle, size)
 		var tip := at + Vector2(cos(angle), -sin(angle)) * 16.0
 		var left := at + Vector2(cos(angle + 2.5), -sin(angle + 2.5)) * 11.2

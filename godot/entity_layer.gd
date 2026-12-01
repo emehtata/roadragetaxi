@@ -55,6 +55,8 @@ var _golf_rows: Array = []  # interpolated ball ground position, height, pin, ho
 var _dog_rows: Array = []  # [owner position, dog position, heading, dog]
 var _puck_frame: Array = []  # [a, b, t] for _pucks
 var _overlays: Array[Callable] = []
+var _marks: Node = null  # the shared world's ground-mark batch for this frame (world_fx_3d.gd); null in the legacy canvas view
+var _texts := {}  # key -> Label3D: world text (banners, signs) alive this frame
 var _canvas: CanvasItem = self
 var _lit_tint := Color.WHITE
 var _route_now := PackedVector2Array()
@@ -173,15 +175,17 @@ func _ready() -> void:
 	_cars.material = preload("res://emissive.tres")  # lit by vehicle_light, not the ambient multiply
 	_cars.draw.connect(func(): _paint(_cars, _car_shapes))
 	add_child(_cars)
+	var overlay_layer := CanvasLayer.new()  # screen space: bubbles and tags are placed by the Camera3D projection
+	overlay_layer.layer = 1
+	add_child(overlay_layer)
 	_overlay = Node2D.new()
-	_overlay.z_index = 5  # text over everything on the map
 	_overlay.material = preload("res://emissive.tres")
 	_overlay.draw.connect(func():
 		_canvas = _overlay
 		for overlay in _overlays:
 			overlay.call()
 		_canvas = self)
-	add_child(_overlay)
+	overlay_layer.add_child(_overlay)
 	_cars_under = Node2D.new()
 	_cars_under.z_index = -11  # 12 - 11: ground roads (1), under every bridge deck
 	_cars_under.material = preload("res://emissive.tres")
@@ -193,6 +197,41 @@ func _ready() -> void:
 	_lamps.material = preload("res://emissive.tres")
 	_lamps.draw.connect(func(): _paint_lamps(_lamps, _lamp_polys))
 	add_child(_lamps)
+
+
+## A point on the ground (+ `up` metres) in the shared world.
+func _g(at: Vector2, up := 0.0, layer := 0) -> Vector3:
+	return Buildings3D.to_3d(at, float(deck_height.call(at, layer, false)) + up)
+
+
+## World text on the shared 3D world (banners, signs), alive while it is asked for each frame.
+func _world_text(key: String, text: String, at: Vector3, yaw: float, pixel_size: float, color: Color) -> void:
+	var label: Label3D = _texts.get(key)
+	if label == null:
+		label = Label3D.new()
+		label.layers = 1
+		label.shaded = false
+		label.double_sided = true
+		label.outline_size = 0
+		label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_marks.get_parent().add_child(label)
+		_texts[key] = label
+	label.text = text
+	label.pixel_size = pixel_size
+	label.modulate = color
+	label.position = at
+	label.rotation.y = yaw
+	label.set_meta("seen", true)
+
+
+func _drop_unseen_texts() -> void:
+	for key in _texts.keys():
+		var label: Label3D = _texts[key]
+		if label.has_meta("seen"):
+			label.remove_meta("seen")
+		else:
+			label.queue_free()
+			_texts.erase(key)
 
 
 func now() -> float:
@@ -289,7 +328,9 @@ func entity_position(kind: String, id) -> Vector2:
 	return Vector2.INF
 
 
-func entity_at(screen: Vector2, canvas: Transform2D) -> Dictionary:
+## The entity under a screen pixel. `project` maps (layer point, metres up, surface elevation) to the screen through
+## the live camera (Buildings3D.project_marker), so picking works from every camera.
+func entity_at(screen: Vector2, project: Callable) -> Dictionary:
 	if _frame.is_empty() or underground:
 		return {}
 	var a: Dictionary = _frame["a"]
@@ -304,14 +345,20 @@ func entity_at(screen: Vector2, canvas: Transform2D) -> Dictionary:
 			if key == "npcs" and not row.get("is_on_foot", false) and not drawn_as_vehicle(row):
 				continue
 			var p := StateBuffer.blend(row, later.get(row["id"], row), _frame["t"], origin)
-			var pixels := screen.distance_to(canvas * Vector2(p.x, p.y))
-			var radius := 12.0 if key == "pedestrians" or row.get("is_on_foot", false) else maxf(12.0, float(row.get("length_m", 4.5)) * px_per_m * 0.5)
+			var at := Vector2(p.x, p.y)
+			var on_foot: bool = key == "pedestrians" or row.get("is_on_foot", false)
+			var elevation := float(deck_height.call(at, int(row.get("layer", 0)), not on_foot))
+			var centre: Vector2 = project.call(at, 0.9 if on_foot else 0.8, elevation)
+			if centre == Vector2.INF:
+				continue
+			var pixels := screen.distance_to(centre)
+			var metre: float = centre.distance_to(project.call(at + Vector2.RIGHT, 0.9 if on_foot else 0.8, elevation))  # pixels per metre here
+			var radius := 12.0 if on_foot else maxf(12.0, float(row.get("length_m", 4.5)) * metre * 0.5)
 			if pixels <= radius and pixels < distance:
 				best = {"kind": "pedestrian" if key == "pedestrians" else "npc", "id": row["id"]}
 				distance = pixels
 		if not best.is_empty():
 			return best
-	var point := canvas.affine_inverse() * screen
 	var later_trains := _by_id(b.get("trains", []))
 	for train in a.get("trains", []):
 		var next: Dictionary = later_trains.get(train["id"], train)
@@ -319,8 +366,14 @@ func entity_at(screen: Vector2, canvas: Transform2D) -> Dictionary:
 			var car: Array = train["cars"][i]
 			var to: Array = next["cars"][i] if next.get("cars", []).size() == train["cars"].size() else car
 			var centre := MapMath.point(origin, lerpf(car[0], to[0], _frame["t"]), lerpf(car[1], to[1], _frame["t"]))
-			var local := (point - centre).rotated(lerp_angle(car[2], to[2], _frame["t"]))
-			if absf(local.x) <= float(car[3]) * 0.5 and absf(local.y) <= maxf(1.6, 12.0 / px_per_m):
+			var along := _forward(lerp_angle(car[2], to[2], _frame["t"])) * float(car[3]) * 0.5
+			var elevation := float(rail_height.call(centre))
+			var near: Vector2 = project.call(centre - along, 1.5, elevation)
+			var far: Vector2 = project.call(centre + along, 1.5, elevation)
+			if near == Vector2.INF or far == Vector2.INF:
+				continue
+			var reach := maxf(12.0, near.distance_to(project.call(centre - along + Vector2.RIGHT, 1.5, elevation)) * 1.6)  # the car's width on screen, 12 px at least
+			if screen.distance_to(Geometry2D.get_closest_point_to_segment(screen, near, far)) <= reach:
 				return {"kind": "train", "id": train["id"]}
 	return {}
 
@@ -477,7 +530,7 @@ func _draw_trail(trail: Array) -> void:
 					colors.append(color)
 		previous = point
 	if Buildings3D.opaque and Buildings3D.current != null:  # --outdoor-3d: on the road in the 3D view, under the cars
-		Buildings3D.current.track(node, points, colors, style[2])
+		Buildings3D.current.track(node, points, colors, style[2], func(at: Vector2) -> float: return float(deck_height.call(at, 0)))
 	elif not colors.is_empty():
 		node.draw_multiline_colors(points, colors, maxf(_px(3.0), style[2]))
 	preload("res://perf.gd").add("tracks_draw", Time.get_ticks_usec() - started)
@@ -495,6 +548,10 @@ var _reflectors_drawn := false
 ## of a working street light.
 func _draw_reflectors() -> void:
 	_reflectors_drawn = reflectors_on and not _frame.is_empty()
+	var fx: Node = Buildings3D.current.fx("reflectors") if Buildings3D.opaque and Buildings3D.current != null else null
+	if fx != null:
+		fx.clear()
+		fx.commit()  # nothing yet: hidden when the night ends
 	if not _reflectors_drawn:
 		return
 	var a: Dictionary = _frame["a"]
@@ -515,7 +572,12 @@ func _draw_reflectors() -> void:
 	for walker in walkers:
 		var at := Vector2(walker.x, walker.y)
 		if area.has_point(at) and not reflector_lit(at, Vector2(taxi.x, taxi.y), taxi.z) and not lamp_near.call(at, 10.0):
-			_circle(_reflectors, at, maxf(_px(1.0), 0.35), Color8(255, 255, 245))
+			if fx != null:  # a bright point on the walker's jacket, in the shared world
+				fx.blob(_g(at, 1.0), 0.12, 0.12, Color8(255, 255, 245), 6)
+			else:
+				_circle(_reflectors, at, maxf(_px(1.0), 0.35), Color8(255, 255, 245))
+	if fx != null:
+		fx.commit()
 
 
 ## Owned dogs at the same interpolated positions used by the renderer.
@@ -1295,6 +1357,22 @@ var _vomit_triangles := Geometry2D.triangulate_polygon(_vomit_edge)
 func _vomit_puddle(at: Vector2, world_position: Vector2) -> void:
 	# Stable world-space variation, never animated or affected by the camera origin.
 	var angle := fposmod(world_position.dot(Vector2(0.73, 0.37)), TAU)
+	if _marks != null:  # flat on the ground in the shared world
+		var ground := _g(at, 0.05)
+		for i in range(0, _vomit_triangles.size(), 3):
+			var corners: Array = []
+			for k in 3:
+				var local := _vomit_edge[_vomit_triangles[i + k]].rotated(angle)
+				corners.append(ground + Vector3(local.x, 0.0, local.y))
+			_marks.tri(corners[0], corners[1], corners[2], Color8(105, 115, 62))
+		for splash in VOMIT_SPLASHES:
+			var local := Vector2(splash.x, splash.y).rotated(angle)
+			_marks.disc(ground + Vector3(local.x, 0.005, local.y), splash.z, Color8(112, 120, 64, 220), 8)
+		for i in VOMIT_BITS.size():
+			var bit: Vector3 = VOMIT_BITS[i]
+			var local := Vector2(bit.x, bit.y).rotated(angle)
+			_marks.disc(ground + Vector3(local.x, 0.01, local.y), bit.z, Color8(151, 143, 79) if i % 2 == 0 else Color8(78, 88, 43), 8)
+		return
 	draw_set_transform(at, angle)
 	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _vomit_triangles, _vomit_edge, PackedColorArray([Color8(105, 115, 62)]))
 	for splash in VOMIT_SPLASHES:
@@ -1467,7 +1545,7 @@ func _pedestrian(c: Vector2, heading: float, ped: Dictionary, animation_time: fl
 		_rage_face(c, heading, float(ped["rage"]), ped.get("animation_state", "") == "fallen")
 	if ped.get("curse_timer", 0.0) > 0.0:
 		var timer: float = ped["curse_timer"]
-		_bubble(c - Vector2(0, radius + _px(6.0)), str(ped.get("curse_text", "@#*!%")), RS.CURSE_TEXT, RS.CURSE_BORDER,
+		_bubble(c, 1.9, 6.0, str(ped.get("curse_text", "@#*!%")), RS.CURSE_TEXT, RS.CURSE_BORDER,
 			1.0 if timer >= 0.5 else timer / 0.5)
 
 
@@ -1500,7 +1578,7 @@ func _live_roadworks(rows: Array) -> void:
 			for i in 2:
 				if [open_start, open_end][i]:
 					var side := (end - start).normalized().orthogonal() * float(row.get("half_width_m", 4.0))
-					_speed_sign((start if i == 0 else end) - side * 1.3, int(limit))
+					_speed_sign((start if i == 0 else end) - side * 1.3, int(limit), end - start)
 
 
 ## Step 6 (--outdoor-3d): a roadworks piece's barrier boards at its open
@@ -1549,7 +1627,17 @@ static func open_ends(rows: Array) -> Array:
 
 
 ## A roadside speed-limit sign: white disc, red ring, the number.
-func _speed_sign(at: Vector2, limit: int) -> void:
+func _speed_sign(at: Vector2, limit: int, facing := Vector2.RIGHT) -> void:
+	if _marks != null:  # a pole and an upright plate facing along the road, in the shared world
+		var across := facing.orthogonal().normalized()
+		var side := Vector3(across.x, 0.0, across.y)
+		var plate := _g(at, 2.1)
+		_marks.line(_g(at), plate, 0.08, Color8(110, 110, 112))
+		_marks.disc(plate, 0.45, Color8(250, 250, 250), 20, side, Vector3.UP)
+		_marks.ring(plate, 0.38, 0.1, Color8(205, 30, 30), 20, side, Vector3.UP)
+		var normal := facing.normalized()
+		_world_text("sign_%d_%d" % [roundi(at.x * 10.0), roundi(at.y * 10.0)], str(limit), plate + Vector3(normal.x, 0.0, normal.y) * 0.02, atan2(normal.x, normal.y), 0.0065, Color8(20, 20, 20))
+		return
 	var r := maxf(_px(7.0), 0.45)
 	_circle(_canvas, at, r, Color8(250, 250, 250))
 	_canvas.draw_arc(at, r * 0.85, 0.0, TAU, 20, Color8(205, 30, 30), r * 0.3)
@@ -1776,15 +1864,29 @@ func _pucks(a: Dictionary, b: Dictionary, t: float) -> void:
 				_circle(_canvas, at, radius, _person_lit(SOCCER_BALL))
 
 
-## A text bubble whose bottom centre is at `anchor`, drawn in screen
-## pixels (constant size whatever the zoom).
-func _bubble(anchor: Vector2, text: String, text_color: Color, border: Color, alpha := 1.0, font_size := 14, tail := false) -> void:
+## Where a marker `lift_m` metres above the layer point `at` (and `lift_px` more, in screen
+## pixels) shows on screen through the live camera; Vector2.INF behind it. Bubbles, tags and bus
+## numbers are screen-space world markers: over the world by design, culled behind the camera.
+func _screen_anchor(at: Vector2, lift_m: float, lift_px: float) -> Vector2:
+	var b3: Node = Buildings3D.current
+	if b3 == null or Buildings3D.view_height <= 0.0:  # no camera yet
+		return Vector2.INF
+	var screen: Vector2 = b3.world_to_screen(at, float(deck_height.call(at, 0, false)) + lift_m)
+	return screen - Vector2(0.0, lift_px) if screen != Vector2.INF else screen
+
+
+## A text bubble whose bottom centre is `lift_m` metres (plus `lift_px` pixels) above `at`,
+## drawn in screen pixels (constant size whatever the zoom).
+func _bubble(at: Vector2, lift_m: float, lift_px: float, text: String, text_color: Color, border: Color, alpha := 1.0, font_size := 14, tail := false) -> void:
 	if _canvas == self:  # text never dims: on _overlay
-		_overlays.append(_bubble.bind(anchor, text, text_color, border, alpha, font_size, tail))
+		_overlays.append(_bubble.bind(at, lift_m, lift_px, text, text_color, border, alpha, font_size, tail))
+		return
+	var anchor := _screen_anchor(at, lift_m, lift_px)
+	if anchor == Vector2.INF:
 		return
 	var size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
 	var box := Rect2(Vector2(-size.x / 2.0 - 4.0, -size.y - 4.0 - (8.0 if tail else 0.0)), size + Vector2(8.0, 4.0))
-	_canvas.draw_set_transform(anchor, 0.0, Vector2.ONE / px_per_m)
+	_canvas.draw_set_transform(anchor)
 	_canvas.draw_rect(box, Color(1, 1, 1, minf(240.0 / 255.0, alpha)))
 	_canvas.draw_rect(box, Color(border, alpha), false, 1.0)
 	if tail:
@@ -1793,17 +1895,18 @@ func _bubble(anchor: Vector2, text: String, text_color: Color, border: Color, al
 	_canvas.draw_set_transform(Vector2.ZERO)
 
 
-## A line bus's number on its roof: a dark box along the bus, turning
-## with it (never upside down), about as tall as the bus is wide.
-func _bus_number(c: Vector2, heading: float, text: String) -> void:
+## A line bus's number over its roof: a dark box, upright on the screen like the other markers.
+func _bus_number(c: Vector2, _heading: float, text: String) -> void:
 	if _canvas == self:  # text never dims: on _overlay
-		_overlays.append(_bus_number.bind(c, heading, text))
+		_overlays.append(_bus_number.bind(c, _heading, text))
 		return
-	var font_size := clampi(roundi(1.5 * px_per_m), 6, 48)
+	var anchor := _screen_anchor(c, 3.4, 0.0)  # a bus roof
+	if anchor == Vector2.INF:
+		return
+	var font_size := 13
 	var size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
 	var box := Rect2(Vector2(-size.x / 2.0 - 3.0, -size.y / 2.0), size + Vector2(6.0, 0.0))
-	var angle := -heading if cos(heading) >= 0.0 else PI - heading
-	_canvas.draw_set_transform(c, angle, Vector2.ONE / px_per_m)
+	_canvas.draw_set_transform(anchor)
 	_canvas.draw_rect(box, Color8(20, 20, 20, 230))
 	_canvas.draw_string(_font, Vector2(box.position.x + 3.0, _font.get_ascent(font_size) - size.y / 2.0), text,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color8(255, 190, 60))
@@ -1811,13 +1914,16 @@ func _bus_number(c: Vector2, heading: float, text: String) -> void:
 
 
 ## A label with a dark background (the target and customer tags).
-func _tag(anchor: Vector2, text: String, text_color: Color, border = null, font_size := 14) -> void:
+func _tag(at: Vector2, lift_m: float, lift_px: float, text: String, text_color: Color, border = null, font_size := 14) -> void:
 	if _canvas == self:  # text never dims: on _overlay
-		_overlays.append(_tag.bind(anchor, text, text_color, border, font_size))
+		_overlays.append(_tag.bind(at, lift_m, lift_px, text, text_color, border, font_size))
+		return
+	var anchor := _screen_anchor(at, lift_m, lift_px)
+	if anchor == Vector2.INF:
 		return
 	var size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
 	var box := Rect2(Vector2(-size.x / 2.0 - 4.0, -size.y / 2.0 - 2.0), size + Vector2(8.0, 4.0))
-	_canvas.draw_set_transform(anchor, 0.0, Vector2.ONE / px_per_m)
+	_canvas.draw_set_transform(anchor)
 	_canvas.draw_rect(box, Color8(20, 20, 20, 220))
 	if border != null:
 		_canvas.draw_rect(box, border, false, 1.0)
@@ -1878,7 +1984,7 @@ func _route(state: Dictionary) -> void:
 
 
 func _draw_route() -> void:
-	if _route_now.size() < 2:
+	if _route_now.size() < 2 or Buildings3D.opaque:  # the route ribbon is 3D (route_3d.gd) in every camera
 		return
 	var tint := route_tint(ambient)
 	_route_node.draw_polyline(_route_now, RS.ROUTE_EDGE * tint, maxf(_px(5.0), 0.8))
@@ -1942,11 +2048,18 @@ func _target(state: Dictionary) -> void:
 	var at := MapMath.point(origin, target["x"], target["y"])
 	if view_rect.grow(-CULL_MARGIN_M).has_point(at):
 		var radius := maxf(_px(8.0), target.get("radius_m", 10.0))
-		_circle(self, at, radius, Color(main_color, 70.0 / 255.0))
-		draw_arc(at, radius, 0.0, TAU, 48, main_color, _px(2.0))
-		_circle(self, at, _px(7.0), main_color)
-		draw_arc(at, _px(7.0), 0.0, TAU, 24, RS.OUTLINE, _px(2.0))
-		_tag(at - Vector2(0, radius + _px(14.0)), "[%s] %s" % [T.text("pickup", language) if target["is_pickup"] else T.text("destination", language), target.get("address", "")],
+		if _marks != null:  # flat on the ground in the shared world: bridges and roofs hide it
+			var ground := _g(at, 0.07)
+			_marks.disc(ground, maxf(radius, 1.0), Color(main_color, 70.0 / 255.0), 32)
+			_marks.ring(ground + Vector3.UP * 0.01, maxf(radius, 1.0), 0.3, main_color, 48)
+			_marks.disc(ground + Vector3.UP * 0.02, 0.9, main_color, 16)
+			_marks.ring(ground + Vector3.UP * 0.03, 0.9, 0.2, RS.OUTLINE, 16)
+		else:
+			_circle(self, at, radius, Color(main_color, 70.0 / 255.0))
+			draw_arc(at, radius, 0.0, TAU, 48, main_color, _px(2.0))
+			_circle(self, at, _px(7.0), main_color)
+			draw_arc(at, _px(7.0), 0.0, TAU, 24, RS.OUTLINE, _px(2.0))
+		_tag(at, 2.5, 14.0, "[%s] %s" % [T.text("pickup", language) if target["is_pickup"] else T.text("destination", language), target.get("address", "")],
 			Color.WHITE, main_color)
 	var passenger: Dictionary = state["taxi"]["current_passenger"]
 	if target["is_pickup"] and not passenger.get("boarded", false) and passenger.has("ped"):
@@ -1956,10 +2069,17 @@ func _target(state: Dictionary) -> void:
 			var ped: Array = member["ped"]
 			var c := MapMath.point(origin, ped[0], ped[1])
 			var radius := maxf(_px(4.0), 0.5)
-			_circle(self, c, radius + _px(2.0), RS.OUTLINE)
-			_circle(self, c, radius, RS.CUSTOMER_COLOR)
-			_circle(self, c + _forward(ped[2]) * radius * 0.9, maxf(_px(1.0), radius * 0.45), Color.WHITE)
-			_tag(c - Vector2(0, radius + _px(12.0)), passenger_tag(member, language),
+			if _marks != null:
+				var ground := _g(c, 0.07)
+				_marks.disc(ground, 0.9, RS.OUTLINE, 16)
+				_marks.disc(ground + Vector3.UP * 0.01, 0.7, RS.CUSTOMER_COLOR, 16)
+				var nose := _forward(ped[2]) * 0.55
+				_marks.disc(ground + Vector3(nose.x, 0.02, nose.y), 0.22, Color.WHITE, 8)
+			else:
+				_circle(self, c, radius + _px(2.0), RS.OUTLINE)
+				_circle(self, c, radius, RS.CUSTOMER_COLOR)
+				_circle(self, c + _forward(ped[2]) * radius * 0.9, maxf(_px(1.0), radius * 0.45), Color.WHITE)
+			_tag(c, 2.2, 12.0, passenger_tag(member, language),
 				Color8(255, 230, 80))
 
 
@@ -1988,6 +2108,9 @@ func _draw() -> void:
 	_beach_balls.clear()
 	_puck_frame = []
 	_overlays.clear()
+	_marks = Buildings3D.current.fx("entity_marks") if Buildings3D.opaque and Buildings3D.current != null else null
+	if _marks != null:
+		_marks.clear()
 	_car_shapes.clear()
 	if Buildings3D.current != null:
 		Buildings3D.current.begin_cars()
@@ -2007,6 +2130,10 @@ func _draw() -> void:
 			if print_point.size() >= 3:
 				var at := MapMath.point(origin, print_point[0], print_point[1])
 				if view_rect.has_point(at):
+					if _marks != null:  # a shoe print: a short flat strip along the heading
+						var along := Vector2.from_angle(-float(print_point[2])) * 0.14
+						_marks.line(_g(at - along, 0.06), _g(at + along, 0.06), 0.12, Color8(95, 104, 55, 210))
+						continue
 					draw_set_transform(at, -float(print_point[2]), Vector2(maxf(_px(1.5), 0.14), maxf(_px(1.0), 0.06)))
 					_circle(self, Vector2.ZERO, 1.0, Color8(95, 104, 55, 210))
 					draw_set_transform(Vector2.ZERO)
@@ -2030,7 +2157,14 @@ func _draw() -> void:
 					count += 1
 			var banner_at: Array = group["members"][0]
 			var banner := MapMath.point(origin, banner_at[0], banner_at[1])
-			if view_rect.has_point(banner):
+			if view_rect.has_point(banner) and _marks != null:  # a board on two poles across the group's heading
+				var across := _right(float(group["heading"])) * 3.5
+				var board := _g(banner, 2.0)
+				_marks.quad(board - Vector3(across.x, 0.0, across.y), board + Vector3(across.x, 0.0, across.y),
+					board + Vector3(across.x, 1.3, across.y), board - Vector3(across.x, -1.3, across.y), Color8(245, 213, 70))
+				var normal := _forward(float(group["heading"]))
+				_world_text("banner_%s" % group["id"], "ILOKAPINA", board + Vector3(normal.x * 0.02, 0.65, normal.y * 0.02), atan2(normal.x, normal.y), 0.012, Color8(30, 30, 30))
+			elif view_rect.has_point(banner):
 				_canvas.draw_rect(Rect2(banner + Vector2(-3.5, -3.0), Vector2(7, 1.3)), Color8(245, 213, 70))
 				_canvas.draw_set_transform(banner + Vector2(-3.3, -2.0), 0.0, Vector2.ONE * 0.08)
 				_canvas.draw_string(ThemeDB.fallback_font, Vector2.ZERO, "ILOKAPINA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color8(30, 30, 30))
@@ -2118,7 +2252,7 @@ func _draw() -> void:
 		_smoke(taxi_at, taxi.z, taxi_length, 5.0 - smoke_timer)
 	var shout := shout_for(a)
 	if not shout.is_empty():  # the rage shout above the taxi, before the NPCs
-		_bubble(taxi_at - Vector2(0.0, maxf(_px(22.0), 0.7 * taxi_length) + _px(6.0)), shout[0], RS.SHOUT, RS.SHOUT_BORDER, shout[1])
+		_bubble(taxi_at, 0.7 * taxi_length, 6.0, shout[0], RS.SHOUT, RS.SHOUT_BORDER, shout[1])
 	count += 1
 
 	var later_npcs := _by_id(b.get("npcs", []))
@@ -2146,21 +2280,25 @@ func _draw() -> void:
 			_smoke(c, p.z, npc["length_m"], crashed if is_finite(crashed) else _clock)
 		var cursing: float = npc.get("curse_timer", 0.0)
 		if cursing > 0.0:  # bumped by the taxi: the driver's curse, like a pedestrian's
-			_bubble(c - Vector2(0, float(npc["length_m"]) * 0.5 + _px(6.0)), str(npc.get("curse_text", "@#*!%")),
+			_bubble(c, float(npc["length_m"]) * 0.5, 6.0, str(npc.get("curse_text", "@#*!%")),
 				RS.CURSE_TEXT, RS.CURSE_BORDER, 1.0 if cursing >= 0.5 else cursing / 0.5)
 		count += 1
 	if Buildings3D.current != null:
 		if Buildings3D.opaque and not underground:
 			_trains_3d(a, b, t)
 			_people_3d()
+			_props_3d(a, b, t)
 		Buildings3D.current.end_cars()
 
 	if a.get("taxi", {}).get("current_passenger") is Dictionary:
 		var passenger: Dictionary = a["taxi"]["current_passenger"]
 		if a["taxi"].get("state") == "DROPOFF" and passenger.get("nausea_warning_timer", 0.0) > 0.0:
-			_bubble(taxi_at - Vector2(0, maxf(_px(34.0), 2.5)), T.text("nausea", language), RS.NAUSEA_TEXT, RS.NAUSEA_TEXT, 1.0, 16, true)
+			_bubble(taxi_at, 2.5, 6.0, T.text("nausea", language), RS.NAUSEA_TEXT, RS.NAUSEA_TEXT, 1.0, 16, true)
 
 	_booked_arrow(a, b, t, later_peds)
+	if _marks != null:
+		_marks.commit()
+		_drop_unseen_texts()
 
 	drawn_entities = count + _trains_drawn
 	_people.queue_redraw()
@@ -2246,6 +2384,88 @@ static func beard_style(ped: Dictionary) -> int:
 	return (absi(hash(ped.get("id", ped.get("color", [])))) / 8) % 6 if gender in ["male", "man", "m"] and ped.get("costume", "") == "" else 0
 
 
+## The game balls, pucks and the golf pin and ball as small solids in the shared world (their
+## canvas drawing, _draw_people, is left out): a shadow on the ground, the ball above it.
+func _props_3d(a: Dictionary, b: Dictionary, t: float) -> void:
+	if _marks == null:
+		return
+	for ball in _tennis_balls:
+		var ground := Vector2(ball.x, ball.y)
+		_marks.disc(_g(ground, 0.05), 0.08, RS.PED_SHADOW, 8)
+		_marks.blob(_g(ground, ball.z + 0.07), 0.07, 0.07, Color8(220, 245, 65))
+	for ball in _beach_balls:
+		var ground := Vector2(ball.x, ball.y)
+		_marks.disc(_g(ground, 0.05), 0.2, RS.PED_SHADOW, 8)
+		_marks.blob(_g(ground, ball.z * ball.w + 0.2), 0.2, 0.2, Color8(250, 215, 60), 8)
+	for row in _golf_rows:
+		var pin: Vector2 = row[2]
+		if view_rect.has_point(pin):
+			var base := _g(pin, 0.0)
+			_marks.disc(base + Vector3.UP * 0.05, 0.11, STICK_BLADE, 8)
+			_marks.line(base, base + Vector3.UP * 1.6, 0.04, Color.WHITE)
+			_marks.tri(base + Vector3.UP * 1.6, base + Vector3.UP * 1.15 + Vector3.RIGHT * 0.45, base + Vector3.UP * 1.15, Color8(225, 45, 40))
+		if not row[3] and view_rect.has_point(row[0]):
+			_marks.disc(_g(row[0], 0.05), 0.07, RS.PED_SHADOW, 8)
+			_marks.blob(_g(row[0], float(row[1]) + 0.05), 0.045, 0.045, SOCCER_BALL, 6)
+	for key in ["pucks", "balls"]:  # hockey pucks black; soccer balls white
+		var now: Array = a.get(key, [])
+		var next: Array = b.get(key, [])
+		for i in now.size():
+			var p: Array = now[i]
+			var q: Array = next[i] if next.size() == now.size() else p
+			var at := MapMath.point(origin, lerpf(p[0], q[0], t), lerpf(p[1], q[1], t))
+			if not view_rect.has_point(at):
+				continue
+			if key == "pucks":
+				_marks.disc(_g(at, 0.05), 0.12, STICK_BLADE, 8)
+			else:
+				_marks.blob(_g(at, 0.11), 0.11, 0.11, SOCCER_BALL, 8)
+	_tennis_balls.clear()
+	_beach_balls.clear()
+	_golf_rows.clear()
+	_puck_frame = []
+
+
+## What a figure holds or shows beyond its body, as strips in the shared world (the 3D person
+## model has no hand props): bottle, hockey stick, tennis racket, golf club, brawl fists, the rage flush.
+func _held_3d(c: Vector2, heading: float, ped: Dictionary, ground: float) -> void:
+	var h := _forward(heading)
+	var side := Vector2(-h.y, h.x)
+	var skin := RS.PED_HEAD
+	var activity := str(ped.get("activity", ""))
+	var swing := float(ped.get("stick_swing", 0.0))
+	var hand := Buildings3D.to_3d(c + side * 0.35, ground + 0.95)
+	if ped.get("bottle", false):
+		var sipping: bool = ped.get("drinking", false) and fmod(_clock + float(absi(hash(ped.get("id", 0))) % 97) * 0.37, 9.0) < 1.5
+		var mouth := Buildings3D.to_3d(c + h * 0.12 + side * 0.1, ground + 1.55)
+		var grip := mouth if sipping else Buildings3D.to_3d(c + side * 0.3 + h * 0.15, ground + 1.0)
+		_marks.line(grip, grip + Vector3(h.x * 0.12, 0.2 if sipping else 0.1, h.y * 0.12), 0.07, Color8(52, 104, 58))
+	match activity:
+		"ice_hockey":
+			var blade := Buildings3D.to_3d(c + h * 0.9 + side * 0.3, ground + 0.03)
+			_marks.line(hand, blade, 0.04, Color8(120, 90, 50))
+			_marks.line(blade, blade - Buildings3D.to_3d(side * 0.5) + Vector3.UP * 0.0, 0.08, Color8(40, 40, 40))
+		"tennis", "golf":
+			var head := Buildings3D.to_3d(c + side * 0.4 + h.rotated(sin(swing * PI) * 1.2) * 1.1, ground + 0.5 + 0.4 * (1.0 - swing))
+			_marks.line(hand, head, 0.04, Color8(195, 200, 205))
+			if activity == "tennis":
+				_marks.ring(head, 0.2, 0.03, Color8(225, 225, 215), 12, Vector3(side.x, 0.0, side.y), Vector3.UP)
+		"brawl":
+			for arm in [-1.0, 1.0]:
+				var shoulder := Buildings3D.to_3d(c + side * 0.25 * arm, ground + 1.35)
+				var reach := 0.5 + (swing * 0.6 if arm > 0.0 else 0.0)
+				_marks.line(shoulder, shoulder + Vector3(h.x, 0.0, h.y) * reach, 0.1, skin)
+	if ped.has("golf"):
+		var golf: Dictionary = ped["golf"]
+		var club := Buildings3D.to_3d(c + side * 0.4 + h * (0.8 if golf.get("club", "") == "putter" else 1.0), ground + 0.05)
+		_marks.line(hand, club, 0.04, Color8(195, 200, 205))
+	var rage := float(ped.get("rage", 0.0))
+	if rage >= 0.1 and ped.get("animation_state", "") != "fallen":  # a red flush on the face, anger marks when extreme
+		_marks.blob(Buildings3D.to_3d(c + h * 0.12, ground + 1.62), 0.14, 0.14, Color(0.85, 0.1, 0.05, 0.6 * rage), 6)
+		if rage >= 0.7:
+			_marks.line(Buildings3D.to_3d(c + h * 0.1, ground + 1.95), Buildings3D.to_3d(c + h * 0.1, ground + 2.15), 0.06, Color8(220, 20, 20))
+
+
 func _people_3d() -> void:
 	var b3: Node2D = Buildings3D.current
 	var season: Array = _frame["a"].get("calendar", {}).get("season", [])
@@ -2254,6 +2474,11 @@ func _people_3d() -> void:
 		var ped: Dictionary = row[2]
 		if ped.get("state", "") in INDOORS:
 			continue
+		if float(ped.get("curse_timer", 0.0)) > 0.0:  # a curse over a figure the taxi bumped
+			var timer: float = ped["curse_timer"]
+			_bubble(row[0], 1.9, 6.0, str(ped.get("curse_text", "@#*!%")), RS.CURSE_TEXT, RS.CURSE_BORDER, 1.0 if timer >= 0.5 else timer / 0.5)
+		if _marks != null:
+			_held_3d(row[0], row[1], ped, float(deck_height.call(row[0], int(ped.get("layer", 0)), false)))
 		var clothing: Color = Color8(190, 30, 35) if ped.get("costume", "") in ["santa", "elf"] else _rgb(ped.get("color", [200, 200, 200]))
 		b3.person(row[0], row[1], clothing, person_pose(ped, row[3]), clampf(float(ped.get("radius_m", 0.45)) / 0.45, 0.6, 1.2),
 			str(ped.get("costume", "")), float(deck_height.call(row[0], int(ped.get("layer", 0)))),
@@ -2347,6 +2572,13 @@ func _booked_arrow(a: Dictionary, b: Dictionary, t: float, later_peds: Dictionar
 	if at == Vector2.INF or not view_rect.has_point(at):
 		return
 	var radius := maxf(_px(4.0), a["meet"]["arrow"].get("radius_m", 0.45))
+	if _marks != null:  # a downward cone over the booked passenger's head
+		var tip := _g(at, 2.1)
+		for i in 8:
+			var p := Vector3(cos(TAU * i / 8.0), 0.0, sin(TAU * i / 8.0)) * 0.45
+			var q := Vector3(cos(TAU * (i + 1) / 8.0), 0.0, sin(TAU * (i + 1) / 8.0)) * 0.45
+			_marks.tri(tip, tip + Vector3.UP * 0.9 + p, tip + Vector3.UP * 0.9 + q, RS.BOOKED_CUSTOMER)
+		return
 	var tip := at - Vector2(0, radius * 1.8)
 	var size := maxf(_px(8.0), radius * 1.4)
 	var arrow := PackedVector2Array([tip, tip + Vector2(-size, -size * 1.3), tip + Vector2(size, -size * 1.3)])

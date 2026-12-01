@@ -131,6 +131,11 @@ func update(delta: float, state: Dictionary, view: Rect2, underground: bool, wal
 	ghost_layer.visible = ghost_season
 	elf_layer.visible = christmas
 	bursts.visible = fireworks
+	for off in [["decorations", halloween], ["christmas", house_lights], ["ghosts", ghost_season], ["bonfires", midsummer], ["fireworks", fireworks], ["flags", not underground]]:
+		if not off[1]:
+			_fx_off(off[0])
+			if off[0] == "christmas":
+				_christmas_key = 0
 	if not halloween and not fireworks and not ghost_season and not christmas and not midsummer and not house_lights:
 		yards.clear()
 		houses.clear()
@@ -143,6 +148,7 @@ func update(delta: float, state: Dictionary, view: Rect2, underground: bool, wal
 	_refresh -= delta
 	if changed or _refresh <= 0.0:
 		_refresh = 0.5
+		_heights.clear()
 		yards = map_layer.holiday_yards(view.grow(50.0)) if halloween else PackedVector2Array()
 		houses = map_layer.christmas_houses(view.grow(10.0)) if house_lights else []
 		sites = firework_sites(view.grow(40.0)) if fireworks else PackedVector2Array()
@@ -172,7 +178,9 @@ func update(delta: float, state: Dictionary, view: Rect2, underground: bool, wal
 
 
 func _draw_decorations() -> void:
-	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+	var fx = _fx("decorations")
+	if fx != null:
+		_decorations_3d(fx)
 		return
 	for at in yards:
 		# Jack-o'-lantern, stem and glowing eyes/mouth; a candle lantern beside it.
@@ -220,6 +228,10 @@ static func christmas_bulbs(eave: PackedVector2Array) -> PackedVector2Array:
 
 
 func _draw_christmas() -> void:
+	var fx = _fx("christmas", false, Color.WHITE, false)
+	if fx != null:
+		_christmas_3d(fx)
+		return
 	var bulbs := PackedVector2Array()
 	for house in houses:
 		var height: float = house[1] if preload("res://map_chunk.gd").buildings_3d else 0.0
@@ -243,6 +255,7 @@ func _update_flags(delta: float, calendar: Dictionary, state: Dictionary, view: 
 	_poles_refresh -= delta
 	if _poles_refresh <= 0.0:
 		_poles_refresh = 0.5
+		_heights.clear()
 		poles = map_layer.holiday_yards(view.grow(20.0), MAX_POLES, "flagpoles")
 	flag_layer.queue_redraw()
 
@@ -265,7 +278,9 @@ static func _up(at: Vector2, h: float) -> Vector2:
 
 
 func _draw_flags() -> void:
-	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+	var fx = _fx("flags", false, ambient)
+	if fx != null:
+		_flags_3d(fx)
 		return
 	for at in poles:
 		var top := _up(at, POLE_M)
@@ -320,7 +335,9 @@ func _flag_quad(e0: Array, e1: Array, v0: float, v1: float, color: Color) -> voi
 
 
 func _draw_bonfires() -> void:
-	if Buildings3D.opaque:  # the opaque 3D world always covered this ground-level overlay (z < 7); it has no 3D form yet (phase 4), so it is not drawn over the world
+	var fx = _fx("bonfires")
+	if fx != null:
+		_bonfires_3d(fx)
 		return
 	# Juhannuskokko: a log stack about 5 m across under 4-6 m flames, lighting the shore around it.
 	for at in bonfires:
@@ -344,6 +361,10 @@ func _draw_bonfires() -> void:
 
 
 func _draw_ghosts() -> void:
+	var fx = _fx("ghosts")
+	if fx != null:
+		_ghosts_3d(fx)
+		return
 	for i in ghosts.size():
 		var at := ghosts[i] + Vector2(sin(clock * 1.3 + i) * 1.2, sin(clock * 2.0 + i * 0.7) * 0.8)
 		# Overhead shroud at pedestrian scale, with its crown above trailing cloth.
@@ -441,6 +462,10 @@ static func firework_sounds(points: PackedVector2Array, before: float, now: floa
 
 
 func _draw_fireworks() -> void:
+	var fx = _fx("fireworks", true)
+	if fx != null:
+		_fireworks_3d(fx)
+		return
 	# Widths at least 2 screen pixels: in metres they vanished when zoomed out.
 	var px := 1.0 / maxf(0.01, Buildings3D.zoom_px())
 	for i in sites.size():
@@ -460,3 +485,177 @@ func _draw_fireworks() -> void:
 				var gravity := Vector2(0, age * age * 1.4)
 				var end := top + direction * age * 7.0 + gravity
 				bursts.draw_line(end - direction * 1.5, end, color, maxf(0.35, 2.0 * px))
+
+
+# --- the shared 3D world (docs/specs/remove-legacy-world-renderers.md phase 4): the same
+# holiday scenes as upright geometry with depth, so roofs, bridges and terrain occlude them.
+
+var ambient := Color.WHITE  # main.gd: the world's ambient light, for the lit flag and pole
+var _heights := {}  # ground heights at this refresh's sites (cleared with it)
+
+
+## The named batch in the 3D world (cleared), or null in the legacy canvas view.
+func _fx(batch: String, additive := false, tint := Color.WHITE, clear := true) -> Node:
+	if not B3.opaque or B3.current == null:
+		return null
+	var fx: Node = B3.current.fx(batch, additive)
+	if clear:
+		fx.clear()
+	(fx.material_override as StandardMaterial3D).albedo_color = tint
+	return fx
+
+
+func _ground(at: Vector2) -> float:
+	if not _heights.has(at):
+		_heights[at] = float(map_layer.deck_height(at, 0, false)) if map_layer.has_method("deck_height") else 0.0
+	return _heights[at]
+
+
+func _at(at: Vector2, h := 0.0) -> Vector3:
+	return B3.to_3d(at, _ground(at) + h)
+
+
+## A batch whose scene is off: nothing of it stays in the world.
+func _fx_off(batch: String) -> void:
+	if B3.opaque and B3.current != null and B3.current._fx.has(batch):  # none made on an ordinary day
+		var fx: Node = B3.current.fx(batch)
+		fx.clear()
+		fx.commit()
+
+
+func _decorations_3d(fx: Node) -> void:
+	for at in yards:  # a jack-o'-lantern with glowing eyes and mouth, a candle lantern beside it
+		fx.blob(_at(at, 0.34), 0.42, 0.34, Color8(220, 98, 15))
+		fx.line(_at(at, 0.66), _at(at, 0.82) + Vector3(0.04, 0.0, 0.0), 0.12, Color8(80, 100, 35))
+		for side: float in [-1.0, 1.0]:
+			fx.blob(_at(at + Vector2(side * 0.16, 0.36), 0.42), 0.07, 0.07, Color(1, 0.9, 0.3))
+		var lantern := at + Vector2(0.9, 0.0)
+		fx.disc(_at(lantern, 0.03), 0.6, Color(1, 0.6, 0.15, 0.12))
+		fx.line(_at(lantern, 0.0), _at(lantern, 0.52), 0.38, Color8(35, 32, 28))
+		fx.line(_at(lantern, 0.08), _at(lantern, 0.44), 0.24, Color(1, 0.8, 0.3))
+	fx.commit()
+
+
+func _ghosts_3d(fx: Node) -> void:
+	for i in ghosts.size():
+		var at := ghosts[i] + Vector2(sin(clock * 1.3 + i) * 1.2, sin(clock * 2.0 + i * 0.7) * 0.8)
+		var base := _at(at, 1.2 + sin(clock * 1.7 + i) * 0.15)
+		fx.blob(base + Vector3.UP * 0.5, 0.85, 0.85, Color(0.65, 0.85, 1.0, 0.07))
+		fx.blob(base + Vector3.UP * 0.55, 0.42, 0.5, Color(0.8, 0.9, 1.0, 0.5))
+		fx.blob(base + Vector3.UP * 0.85, 0.16, 0.18, Color(0.9, 0.96, 1.0, 0.65))
+		for k in 5:  # the trailing cloth, fluttering
+			var a := TAU * k / 5.0 + clock * 0.35 + i
+			var out := Vector3(cos(a), 0.0, sin(a))
+			fx.tri(base + out * 0.34, base + Vector3(cos(a + 0.9), 0.0, sin(a + 0.9)) * 0.34,
+				base + out * (0.18 + sin(clock * 2.0 + i + k) * 0.12) - Vector3.UP * (0.75 + 0.12 * sin(clock * 2.0 + k)), Color(0.8, 0.9, 1.0, 0.42))
+	fx.commit()
+
+
+## Christmas lights are static between refreshes: one build per set of houses.
+var _christmas_key := 0
+
+
+func _christmas_3d(fx: Node) -> void:
+	var key := houses.hash()
+	if key == _christmas_key:
+		return
+	_christmas_key = key
+	fx.clear()
+	for house in houses:
+		var eave := christmas_eave(house[0], house[2])
+		for at in christmas_bulbs(eave):
+			fx.blob(_at(at, float(house[1])), 0.38, 0.38, Color(1.0, 0.68, 0.25, 0.12), 4)  # its glow
+			fx.blob(_at(at, float(house[1])), 0.15, 0.15, Color(1.0, 0.82, 0.48), 4)
+	fx.commit()
+
+
+func _flags_3d(fx: Node) -> void:
+	for at in poles:
+		var base := _at(at)
+		fx.line(base, base + Vector3.UP * POLE_M, 0.22, Color8(225, 228, 230))
+		fx.blob(base + Vector3.UP * POLE_M, 0.16, 0.16, Color8(200, 170, 60))  # the gilded knob
+		if _flags != "":
+			_flag_3d(fx, base, POLE_M - 0.25 if _flags == "full" else POLE_M * 0.5 + FLAG_HEIGHT_M * 0.5, at)
+	fx.commit()
+
+
+## The flag in its own vertical plane, streaming downwind as far as the wind holds it out
+## (hanging down in a calm), waving in travelling waves, from the hoist `top` metres up.
+func _flag_3d(fx: Node, base: Vector3, top: float, at: Vector2) -> void:
+	var speed := _wind.length()
+	var downwind := _wind / speed if speed > 0.05 else Vector2.RIGHT
+	var across := Vector2(-downwind.y, downwind.x)
+	var held := clampf(speed / 6.0, 0.12, 1.0)  # 6 m/s and more: straight out
+	var seed := absf(at.x * 0.37 + at.y * 0.11)
+	var frequency := 1.2 + speed * 0.35
+	var edges: Array = []  # per segment edge: [upper, lower]
+	for i in FLAG_SEGMENTS + 1:
+		var u := float(i) / FLAG_SEGMENTS
+		var wave := sin(u * 5.0 - clock * frequency * TAU * 0.5 + seed) * 0.18 * u * (0.4 + held)
+		var sag := u * FLAG_LENGTH_M * sqrt(1.0 - held * held)  # what the wind does not hold out hangs down
+		var fly := downwind * (u * FLAG_LENGTH_M * held) + across * wave
+		var upper := base + Vector3(fly.x, top - sag, fly.y)
+		edges.append([upper, upper - Vector3.UP * FLAG_HEIGHT_M * 0.8])
+	for i in FLAG_SEGMENTS:
+		var u0 := float(i) / FLAG_SEGMENTS
+		var u1 := float(i + 1) / FLAG_SEGMENTS
+		var shade := 0.9 + 0.1 * sin(u0 * 5.0 - clock * frequency * TAU * 0.5 + seed + 0.8)  # the folds catch the light
+		_flag_band(fx, edges[i], edges[i + 1], 0.0, 1.0, Color(shade, shade, shade))
+		if u1 > 5.0 / 18.0 and u0 < 8.0 / 18.0:  # the cross's upright: 5/18 to 8/18 of the length
+			var a := clampf((5.0 / 18.0 - u0) / (u1 - u0), 0.0, 1.0)
+			var b := clampf((8.0 / 18.0 - u0) / (u1 - u0), 0.0, 1.0)
+			_flag_band(fx, _lerp_edge(edges[i], edges[i + 1], a), _lerp_edge(edges[i], edges[i + 1], b), 0.0, 1.0, FLAG_BLUE * shade)
+		_flag_band(fx, edges[i], edges[i + 1], 4.0 / 11.0, 7.0 / 11.0, FLAG_BLUE * shade)  # its arm: 4/11 to 7/11 down
+
+
+func _flag_band(fx: Node, e0: Array, e1: Array, v0: float, v1: float, color: Color) -> void:
+	fx.quad(e0[0].lerp(e0[1], v0), e1[0].lerp(e1[1], v0), e1[0].lerp(e1[1], v1), e0[0].lerp(e0[1], v1), color)
+
+
+func _bonfires_3d(fx: Node) -> void:
+	# Juhannuskokko: a log stack about 5 m across under 4-6 m flames, lighting the shore around it.
+	for at in bonfires:
+		var seed := absf(at.x * 0.37 + at.y * 0.11)
+		var flicker := 0.85 + 0.15 * sin(clock * 9.0 + seed) * sin(clock * 5.3 + seed * 2.0)
+		for ring in 8:  # the glow fades outwards in steps too fine to show
+			fx.disc(_at(at, 0.08 + ring * 0.01), (22.0 - ring * 2.4) * flicker, Color(1.0, 0.55 + ring * 0.015, 0.18, 0.045), 24)
+		for stick in 7:
+			var direction := Vector2.from_angle(TAU * stick / 7.0 + seed)
+			fx.line(_at(at + direction * 0.4, 0.3), _at(at + direction * 2.6, 0.5), 0.6, Color8(70, 45, 28))
+		for tongue in 5:
+			var sway := sin(clock * 6.0 + tongue * 1.7 + seed) * 0.35
+			var base := at + Vector2((tongue - 2) * 0.7, 0.5)
+			var height := (4.0 + 1.2 * sin(clock * 7.0 + tongue + seed)) * flicker * (1.0 - absf(tongue - 2) * 0.18)
+			var low := _at(base, 0.5)
+			var tip := low + Vector3(sway, height, 0.0)
+			for turn in 2:  # two upright planes across each other: a flame from any side
+				var width := Vector3(0.8, 0.0, 0.0) if turn == 0 else Vector3(0.0, 0.0, 0.8)
+				fx.tri(low - width, tip, low + width, Color(1.0, 0.45, 0.1, 0.9))
+				fx.tri(low - width * 0.45, low.lerp(tip, 0.65), low + width * 0.45, Color(1.0, 0.85, 0.35, 0.95))
+		for spark in 4:
+			var rise := fposmod(clock * 0.8 + spark * 0.25 + seed, 1.0)
+			fx.blob(_at(at + Vector2(sin(seed + spark * 2.0 + clock) * 1.8, 0.0), 5.0 + rise * 7.0), 0.18, 0.18, Color(1.0, 0.7, 0.3, 1.0 - rise), 4)
+	fx.commit()
+
+
+func _fireworks_3d(fx: Node) -> void:
+	for i in sites.size():
+		var at := sites[i]
+		var phase := fposmod(clock + absf(at.x * 0.17 + at.y * 0.31), CYCLE_S)
+		var color: Color = COLORS[i % COLORS.size()]
+		var base := _at(at)
+		var top := base + Vector3.UP * 30.0
+		if phase < RISE_S:
+			var rocket := base.lerp(top, phase / RISE_S)
+			fx.line(rocket, rocket - Vector3.UP * 2.0, maxf(0.3, 0.004 * B3.current._camera.global_position.distance_to(rocket)), Color(1, 0.8, 0.4))
+		elif phase < RISE_S + BURST_S:
+			var age := phase - RISE_S
+			color.a = 1.0 - age / BURST_S
+			fx.blob(top, 4.0 * (1.0 - age / BURST_S), 4.0 * (1.0 - age / BURST_S), Color(1, 1, 0.9, color.a))  # the flash
+			for ray in 24:  # a sphere of sparks (Fibonacci points), falling as they fly
+				var y := 1.0 - 2.0 * (ray + 0.5) / 24.0
+				var around := ray * 2.399963 + i
+				var direction := Vector3(cos(around) * sqrt(1.0 - y * y), y, sin(around) * sqrt(1.0 - y * y))
+				var end := top + direction * age * 7.0 - Vector3.UP * age * age * 1.4
+				fx.line(end - direction * 1.5, end, maxf(0.35, 0.004 * B3.current._camera.global_position.distance_to(end)), color)  # never thinner than ~2 px
+	fx.commit()

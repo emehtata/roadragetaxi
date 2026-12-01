@@ -11,6 +11,7 @@ const MapChunk := preload("res://map_chunk.gd")
 const Main := preload("res://main.gd")
 const NightLayer := preload("res://night_layer.gd")
 const Labels := preload("res://labels.gd")
+const WorldCamera := preload("res://world_camera.gd")
 const Detail := preload("res://chunk_detail.gd")
 const B25 := preload("res://buildings_25d.gd")
 const BS := preload("res://building_style.gd")
@@ -850,10 +851,10 @@ func test_settings_help() -> void:
 
 func test_startup_progress() -> void:
 	var marks = preload("res://door_marks.gd").new()
-	marks.show_doors({"available": true, "doors": [[1010.0, 2005.0, 0.0, true], [990.0, 2000.0, PI / 2.0, false]]}, Vector2(1000, 2000), 9.0)
+	marks.show_doors({"available": true, "doors": [[1010.0, 2005.0, 0.0, true], [990.0, 2000.0, PI / 2.0, false]]}, Vector2(1000, 2000), WorldCamera.affine(Transform2D()))
 	check(marks.visible and marks.available and marks.doors[0][0] == Vector2(10, -5) and marks.doors[1][1].is_equal_approx(Vector2(0, -1))
 		and marks.doors[0][2], "door hints: map positions, outward arrows on screen, the home's marked")
-	marks.show_doors({"indoors": true, "doors": []}, Vector2.ZERO, 9.0)
+	marks.show_doors({"indoors": true, "doors": []}, Vector2.ZERO, WorldCamera.affine(Transform2D()))
 	check(not marks.visible and not marks.available, "no nearby doors, no hints")
 	marks.free()
 	var Startup := preload("res://startup.gd")
@@ -2082,12 +2083,12 @@ func test_mouse_inspection() -> void:
 	var state := {"pedestrians": [pedestrian], "npcs": [npc]}
 	layer._frame = {"a": state, "b": state, "t": 0.0}
 	var canvas := Transform2D(Vector2(10.0, 0.0), Vector2(0.0, 10.0), Vector2(640.0, 360.0))
-	check(layer.entity_at(Vector2(740.0, 360.0), canvas) == {"kind": "pedestrian", "id": 7}, "clicking a resident selects it")
-	check(layer.entity_at(Vector2(840.0, 360.0), canvas) == {"kind": "npc", "id": 8}, "clicking an NPC vehicle selects it")
-	check(layer.entity_at(Vector2(900.0, 360.0), canvas).is_empty(), "clicking empty map selects nothing")
+	check(layer.entity_at(Vector2(740.0, 360.0), WorldCamera.affine(canvas)) == {"kind": "pedestrian", "id": 7}, "clicking a resident selects it")
+	check(layer.entity_at(Vector2(840.0, 360.0), WorldCamera.affine(canvas)) == {"kind": "npc", "id": 8}, "clicking an NPC vehicle selects it")
+	check(layer.entity_at(Vector2(900.0, 360.0), WorldCamera.affine(canvas)).is_empty(), "clicking empty map selects nothing")
 	check(layer.entity_position("npc", 8) == Vector2(20.0, 0.0), "camera can follow a selected NPC")
 	state["trains"] = [{"id": "tram-1", "state": "RUNNING", "speed": 5.0, "cars": [[40.0, 0.0, 0.0, 20.0, "locomotive"]]}]
-	check(layer.entity_at(Vector2(1040, 360), canvas) == {"kind": "train", "id": "tram-1"}, "clicking a train carriage selects its train")
+	check(layer.entity_at(Vector2(1040, 360), WorldCamera.affine(canvas)) == {"kind": "train", "id": "tram-1"}, "clicking a train carriage selects its train")
 	check(layer.entity_position("train", "tram-1") == Vector2(40, 0), "camera follows a selected train")
 	state["pedestrians"] = []
 	npc["occupants"] = [{"id": 7}]
@@ -2128,7 +2129,7 @@ func test_mouse_inspection() -> void:
 	Input.flush_buffered_events()
 	check(main._focus == {"kind": "pedestrian", "id": 7}, "a routed click selects a visible person")
 	blocking_shell.free()
-	check(main.entities.entity_at(click.position, main._view_transform()) == {"kind": "pedestrian", "id": 7}, "person hit-test matches the live camera")
+	check(main.entities.entity_at(click.position, main._projector()) == {"kind": "pedestrian", "id": 7}, "person hit-test matches the live camera")
 	var shell: Control = load("res://startup.tscn").instantiate()
 	check(shell.mouse_filter == Control.MOUSE_FILTER_IGNORE, "startup background lets map clicks reach people")
 	shell.free()
@@ -2854,7 +2855,7 @@ func test_road_rage() -> void:
 	var draw := source.substr(source.find("func _draw() -> void:"))
 	var taxi_body := draw.find("_vehicle(taxi_at")
 	check(taxi_body < draw.find("shout_for(a)") and draw.find("shout_for(a)") < draw.find("drawn_as_vehicle(npc)"), "the shout after the taxi body, before the NPC vehicles")
-	check(draw.find("_bubble(taxi_at") > 0 and source.find("draw_set_transform(anchor, 0.0, Vector2.ONE / px_per_m)") > 0, "drawn at the interpolated taxi, in constant screen pixels")
+	check(draw.find("_bubble(taxi_at") > 0 and source.find("_canvas.draw_set_transform(anchor)") > 0, "drawn at the interpolated taxi, in constant screen pixels")
 	var audio: Node = load("res://audio_manager.gd").new()
 	audio.load_config("res://audio/audio_events.json")
 	var horn: Array = audio.resolve({"type": "sound", "group": "vehicle.horn"})
@@ -2879,18 +2880,18 @@ func test_label_modes() -> void:
 	labels._unhandled_input(physical_l)
 	check(labels.mode == 1, "physical L still toggles labels")
 	labels.mode = 0
-	labels.update_view(Transform2D(), 1, false)
+	labels.update_view(WorldCamera.affine(Transform2D()), 1, false)
 	check(not labels.visible, "mode 0 draws nothing")
 	labels.mode = 1
-	labels.update_view(Transform2D(), 1, false)
+	labels.update_view(WorldCamera.affine(Transform2D()), 1, false)
 	check(labels.visible, "mode 1 shows the overlay")
 	labels.free()
 	var candidates := [[0.0, 0.0, "Keskusta", 0], [0.0, 0.0, "Test Street", 4]]
 	var canvas := Transform2D(0.0, Vector2(640, 360)).scaled_local(Vector2(9, 9))
 	var font: Font = ThemeDB.fallback_font
-	check(Labels.declutter(candidates, canvas, Vector2(1280, 720), font, 1).map(func(p): return p[1]) == ["Test Street"], "mode 1: only the street name")
-	check(Labels.declutter(candidates, canvas, Vector2(1280, 720), font, 2).map(func(p): return p[1]) == ["Keskusta"], "mode 2: everything, by priority (one spot: the district wins)")
-	check(Labels.declutter(candidates, canvas, Vector2(1280, 720), font, 0).is_empty(), "mode 0: none")
+	check(Labels.declutter(candidates, WorldCamera.affine(canvas), Vector2(1280, 720), font, 1).map(func(p): return p[1]) == ["Test Street"], "mode 1: only the street name")
+	check(Labels.declutter(candidates, WorldCamera.affine(canvas), Vector2(1280, 720), font, 2).map(func(p): return p[1]) == ["Keskusta"], "mode 2: everything, by priority (one spot: the district wins)")
+	check(Labels.declutter(candidates, WorldCamera.affine(canvas), Vector2(1280, 720), font, 0).is_empty(), "mode 0: none")
 	var driving := {"on_foot": false, "player": {"engine_on": true}}
 	check(Hud.values(driving)["hint"] == "" and FileAccess.get_file_as_string("res://i18n.gd").contains("L   Labels"), "driving: no controls line; F1 names L")
 
@@ -3636,15 +3637,15 @@ func test_rest_of_static_world() -> void:
 	var canvas := Transform2D(0.0, Vector2(9, 9), 0.0, Vector2(640, 360))
 	var font := ThemeDB.fallback_font
 	var shown := Labels.declutter([[0, 0, "Main Street", 4], [1, 0, "Keskusta", 0], [0, -20, "Market Street", 4], [0, 20, "Market Street", 4], [0, -35, "Ylhaalla", 4]],
-		canvas, Vector2(1280, 720), font)
+		WorldCamera.affine(canvas), Vector2(1280, 720), font)
 	check(shown.map(func(l): return l[1]) == ["Keskusta", "Market Street"],
 		"the district wins the spot over an overlapping road label; a name shows once; the HUD band (y < 80) stays free")
-	check(Labels.declutter([[0, 0, "Main Street", 4]], Transform2D(0.0, Vector2(0.3, 0.3), 0.0, Vector2(640, 360)), Vector2(1280, 720), font).is_empty(),
+	check(Labels.declutter([[0, 0, "Main Street", 4]], WorldCamera.affine(Transform2D(0.0, Vector2(0.3, 0.3), 0.0, Vector2(640, 360))), Vector2(1280, 720), font).is_empty(),
 		"roads are labelled from 0.35 px/m")
 	var many: Array = []
 	for i in 50:
 		many.append([float(i % 10) * 12.0 - 60.0, float(i / 10) * 4.0 - 10.0, "Place %d" % i, 0])
-	check(Labels.declutter(many, canvas, Vector2(1280, 720), font).size() <= 35, "at most 35 labels")
+	check(Labels.declutter(many, WorldCamera.affine(canvas), Vector2(1280, 720), font).size() <= 35, "at most 35 labels")
 	map.free()
 
 	# Tyre tracks: laid from the server's mark along the drawn taxi; bounded.

@@ -165,13 +165,13 @@ void fragment() {
 			node.draw.connect(chunk._draw_water.bind(node))
 	elif kind=='door interaction marker' or kind=='building entrance mark':
 		var doors := preload('res://door_marks.gd').new(); group.add_child(doors)
-		doors.show_doors({'doors':[[0,0,0,true]],'available':true},Vector2.ZERO,20)
+		doors.show_doors({'doors':[[0,0,0,true]],'available':true},Vector2.ZERO,preload('res://world_camera.gd').affine(Transform2D(0.0,Vector2(20,20),0.0,Vector2(400,300))))
 	elif kind=='floating map labels':
 		var world := WeatherWorld.new(); group.add_child(world)
 		chunk._data={'labels':[[0,0,'Audit district',0],[7,-3,'Audit street',4]]}; chunk._bounds_rect=Rect2(-30,-30,60,60)
 		world._chunks={'audit':chunk}
 		var labels := preload('res://labels.gd').new(); group.add_child(labels); labels.position=Vector2(-400,-300); labels.size=Vector2(800,600)
-		labels.map_layer=world; labels.mode=2; labels.update_view(Transform2D(0,Vector2(400,300)),1,false)
+		labels.map_layer=world; labels.mode=2; labels.update_view(preload('res://world_camera.gd').affine(Transform2D(0,Vector2(400,300))),1,false)
 	else:
 		await take(row['id'],'unsupported','No independent production draw path established',false)
 		chunk._wet.free(); chunk._puddles.free(); chunk.free(); group.free(); return
