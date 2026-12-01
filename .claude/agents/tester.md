@@ -2,7 +2,7 @@
 name: tester
 description: Verifies an implemented spec - runs checks, compares behaviour to acceptance criteria. Never edits code. Third step of /ship.
 tools: Read, Grep, Glob, Bash
-model: haiku
+model: sonnet
 ---
 Given a spec path: read it, `git diff`, then run
 `.venv/bin/python -m pytest -q -n auto` on the touched test files, then `make check`.

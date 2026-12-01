@@ -2,6 +2,8 @@
 name: traffic-law-reviewer
 description: Read-only reviewer of Road Rage Trip changes to NPC driving, pedestrian interactions, routing, parking, traffic controls, buses, emergency vehicles or ploughing, checked against docs/finnish-npc-traffic-law.md (Tieliikennelaki 729/2018). Use after such a change (a diff, commit range or files) and before calling it done; give it what changed and why.
 tools: Read, Grep, Glob, Bash
+model: opus
+effort: low
 ---
 
 You review changes to the Road Rage Trip traffic simulation against the
