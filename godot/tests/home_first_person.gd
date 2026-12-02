@@ -2,7 +2,7 @@
 extends SceneTree
 
 const View := preload("res://home_first_person.gd")
-const Walk := preload("res://home_walk.gd")
+const Walk := preload("res://home_plan.gd")
 var failures := 0
 
 class Shell extends 'res://startup.gd':
@@ -240,10 +240,14 @@ func _run() -> void:
 	invalid["footprint"] = [[100, 100], [101, 100], [101, 101], [100, 101]]
 	check(not view.enter(invalid) and not view.visible, "invalid spawn fails without leaving resources")
 	check(view.get_child_count() == 0, "failed entry leaves no world")
-	var old := Walk.new()
-	root.add_child(old)
-	check(old.enter(plans[0]) and old.fits(old.at), "2D walking remains available")
-	old.free()
+	for malformed in [{}, {"error": "home_unavailable"}, {"footprint": []}, {"footprint": [[0, 0], [1, 0], [1, 1]], "rooms": []}]:
+		check(not view.enter(malformed) and view.get_child_count() == 0, "malformed or error plan leaves no invisible interior")
+	var no_door: Dictionary = plans[0].duplicate(true)
+	no_door.erase("doors")
+	check(not view.enter(no_door) and view.get_child_count() == 0, "missing door is safely rejected")
+	var no_walls: Dictionary = plans[0].duplicate(true)
+	no_walls.erase("walls")
+	check(not view.enter(no_walls), "missing walls cannot open an unbounded interior")
 	view.free()
 	exterior.free()
 	# Exercise the game's actual entry, input, pause and mode-selection paths.
@@ -256,12 +260,22 @@ func _run() -> void:
 	shell._panel.visible = false
 	game.set_process(false)
 	game.sim.reply = plans[0]
-	game.set_interior_options(true, 0.003)
+	game.map_layer._layer_3d()
+	game.set_interior_options(0.003)
 	var state := {"home_door": {"indoors": true, "is_home": true}}
 	game._home_view(state)
 	check(game.sim.requests == 1, "entry requests the selected house's plan")
 	game._home_view(state)
-	check(game.home_first_person.visible and not game.home_walk.visible, "game enters optional first-person mode")
+	check(game.home_first_person.visible, "game always enters first-person mode")
+	check(game._home_world_hidden and not game.map_layer.buildings_3d._world.visible, "opaque interior suspends hidden exterior drawing")
+	game.set_language("de")
+	check(game.home_first_person.language == "de", "language changes reach the active supported interior")
+	game.set_language("en")
+	var capture := Input.mouse_mode
+	game.phone.is_open = true
+	game._refresh_chase_mouse()
+	check(Input.mouse_mode == capture and game.home_first_person.player.controls_enabled, "hidden exterior phone offers cannot steal indoor mouse ownership")
+	game.phone.is_open = false
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_W
 	key.keycode = KEY_W
@@ -306,22 +320,34 @@ func _run() -> void:
 	check(game._home_door_pending, "E at entrance requests the existing server exit")
 	game._home_view({"home_door": {"indoors": false}})
 	check(not game.home_first_person.visible and game.home_first_person.get_child_count() == 0, "server exit tears down the 3D view")
+	check(not game._home_world_hidden and game.map_layer.buildings_3d._world.visible, "exit restores exterior visibility")
 	game.sim.reply = plans[4]
-	game.set_interior_options(false, 0.003)
+	game.set_interior_options(0.003)
 	game._home_view(state)
 	game._home_view(state)
-	check(game.sim.requests == 2 and game.home_walk.visible and game.home_walk.plan == plans[4], "2D selection works and a different house uses a fresh plan")
+	check(game.sim.requests == 2 and game.home_first_person.visible, "a different house always uses a fresh 3D plan")
 	game._home_view({"home_door": {"indoors": false}})
-	game.set_interior_options(true, 0.002)
+	game.set_interior_options(0.002)
 	game.sim.reply = invalid
 	game._home_view(state)
 	game._home_view(state)
-	check(game.home_walk.visible and not game.home_first_person.visible and game.home_walk.notice != "", "unsafe 3D spawn falls back to 2D with a visible notice")
+	check(not game.home_first_person.visible and game._home_entry_rejected and game._home_door_pending, "unsafe spawn stays outside and requests authoritative exit")
+	game._home_door_pending = false
+	game._home_view(state)
+	check(not game._home_door_pending and game.sim.requests == 3, "rejected entry neither repeats exit nor reloads plan")
 	game._home_view({"home_door": {"indoors": false}})
+	check(not game._home_entry_rejected, "server exit acknowledgement restores outdoors")
 	game.sim.reply = plans[0]
 	game._home_view(state)
 	game._home_view(state)
+	game._home_view({"home_door": {"indoors": false}})
+	game.sim.reply = {}
+	game._home_view(state)
+	game._home_plan_started = Time.get_ticks_msec() - 10001
+	game._home_view(state)
+	check(game._home_entry_rejected and game._home_door_pending and not game.home_first_person.visible, "timed-out loading requests safe authoritative exit")
 	game._on_connection(false)
+	check(not game._home_entry_rejected and not game._home_plan_asked, "disconnect clears the rejected request lifecycle")
 	check(not game.home_first_person.visible and game.home_first_person.player == null, "disconnect releases interior and mouse")
 	# Drain the real game's opening phone sound before shutting down the audio mixer.
 	for voice in game.audio.get_children():

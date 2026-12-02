@@ -119,9 +119,9 @@ Ei sankaripuheita. Taksamittari käy.
 | `Esc` | Close the phone/help or open the pause menu |
 
 Gig saves keep their own homes, one per city. On foot, **E** at your home's
-front door takes you inside: its floor plan in 2D, or in first person with
-**Settings → Experimental → First-person house interiors (3D)**. Only your own
-home can be entered. While playing, use **Settings → Gameplay → Clear current
+front door takes you into a furnished 3D interior in first person. Any house
+with a safe generated entrance can be entered. Interior and chase mouse
+sensitivity are in **Settings → Gameplay**. While playing, use **Settings → Gameplay → Clear current
 game home** to forget homes only in that save. Older gig saves start without a
 home; choose one again with **H** in a house yard.
 
@@ -135,10 +135,8 @@ on the map; **N** is not a separate route-only toggle.
 
 **Settings → Graphics** has on/off switches, all enabled by default:
 
-- Building shadows: disabled when 3D buildings are off; the saved preference
-  is retained for re-enabling 3D. All other effects are independent.
-- 3D buildings: off uses flat footprints without extruded walls. Start a new
-  session to apply this option; it never removes building collision geometry.
+- Building shadows: can be enabled or disabled independently. The 3D world
+  and 3D house interiors are always used. Older renderer choices migrate on load.
 - Forest canopy: off draws forests as a plain green fill instead of individual
   tree crowns, much faster without a graphics card. Start a new session to
   apply it.
@@ -253,7 +251,6 @@ imports the Godot project before opening the launcher. Use
 `make run GODOT=/absolute/path/to/godot` to supply your own binary.
 
 ```bash
-make run-2d                    # launcher with the 2D outdoor view (make run is 3D)
 make run-debug                 # launcher with DEBUG logging
 make run-pbf                   # launcher using local PBF map data
 make help                      # all supported development targets

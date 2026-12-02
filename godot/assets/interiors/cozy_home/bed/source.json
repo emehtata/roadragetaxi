@@ -1,0 +1,20 @@
+{
+  "model": "Double Bed",
+  "kit": "Cozy Home Kit",
+  "source": "Grab3D",
+  "license": "CC0-1.0",
+  "source_url": "https://grab3d.com/models/furniture/bed/",
+  "kit_url": "https://grab3d.com/kits/cozy-home/",
+  "download_url": "https://grab3d.com/dl/bed/bed.glb",
+  "retrieved": "2026-12-01",
+  "download_filename": "bed.glb",
+  "sha256": "44d8370ab1c343c264747d0abfffa2f8e8f2d03fbc4cd92607d8cc5f25aabc37",
+  "triangles": 19420,
+  "mesh_count": 1,
+  "material_names": [
+    "bed_body_pbr"
+  ],
+  "source_dimensions_m_xyz": "1.803 x 2.145 x 1.120",
+  "source_manifest": "manifest.json",
+  "license_text": "LICENSE.txt"
+}

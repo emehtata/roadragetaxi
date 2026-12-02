@@ -81,6 +81,8 @@ def _bbox(x: float, y: float, box_km: float) -> str:
 
 
 def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
+    if scenario.get("view", "3d") != "3d":
+        raise ValueError("Only the 3D view is supported; remove the legacy view selector.")
     commit = _commit()
     out = out_root / scenario["id"] / f"{start_time.replace(':', '')}_{dt.datetime.now():%Y%m%d-%H%M%S}_{commit}"
     out.mkdir(parents=True, exist_ok=True)
@@ -103,7 +105,7 @@ def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
     (out / "scenario.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
     if scenario.get("kind") == "startup_download":
         return _run_startup_download(scenario, out)
-    if scenario.get("kind") == "pause_quit_confirmation":
+    if scenario.get("kind") in ["pause_quit_confirmation", "interior_settings"]:
         return _run_pause_quit_confirmation(scenario, out)
     x, y, heading = scenario["pose"]
     with socket.socket() as s:
@@ -131,8 +133,6 @@ def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
         engine += scenario.get("engine_args", [])
         client = ["--port", str(port), "--zoom", str(scenario.get("zoom", 1.0)),
                   "--visual-test", _host_path(out / "scenario.json", godot), *scenario.get("godot_args", [])]
-        if scenario.get("view", "3d") == "2d" and not scenario.get("no_view_flag"):  # 3D is the client's default
-            client.append("--outdoor-2d")
         # Indoor and isolated verification fixtures use disposable settings before startup.
         with tempfile.TemporaryDirectory(prefix="rrt-indoor-hint-") as user_data, open(out / "godot.log", "w", encoding="utf-8") as godot_log:
             client_env = dict(os.environ)
@@ -170,7 +170,7 @@ def _run_pause_quit_confirmation(scenario: dict, out: Path) -> dict:
     engine = RENDERER_ARGS + ([] if godot.suffix == ".exe" else ["--display-driver", "x11"])
     with tempfile.TemporaryDirectory(prefix="rrt-quit-confirmation-") as data, open(out / "godot.log", "w", encoding="utf-8") as log:
         subprocess.run([str(godot), "--path", _host_path(REPO / "godot", godot), *engine,
-                        "--script", "res://visual_test_pause_quit.gd", "--", "--startup-scenario", _host_path(out / "scenario.json", godot)],
+                        "--script", "res://visual_test_interior_settings.gd" if scenario.get("kind") == "interior_settings" else "res://visual_test_pause_quit.gd", "--", "--startup-scenario", _host_path(out / "scenario.json", godot)],
                        cwd=REPO, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, XDG_DATA_HOME=data), timeout=120)
     path = out / "result.json"
     result = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {

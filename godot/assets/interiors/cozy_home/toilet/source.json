@@ -1,0 +1,23 @@
+{
+  "model": "Toilet",
+  "kit": "Cozy Home Kit",
+  "source": "Grab3D",
+  "license": "CC0-1.0",
+  "source_url": "https://grab3d.com/models/furniture/toilet/",
+  "kit_url": "https://grab3d.com/kits/cozy-home/",
+  "download_url": "https://grab3d.com/dl/toilet/toilet.glb",
+  "retrieved": "2026-12-01",
+  "download_filename": "toilet.glb",
+  "sha256": "e4329b70102cb60b82421e4bc7b6a8f5c038f71d6a966f333196b430ce66c56e",
+  "triangles": 14388,
+  "mesh_count": 4,
+  "material_names": [
+    "toilet_body_pbr",
+    "toilet_lid_pbr",
+    "toilet_seat_pbr",
+    "toilet_water_sky"
+  ],
+  "source_dimensions_m_xyz": "0.380 x 0.645 x 0.806",
+  "source_manifest": "manifest.json",
+  "license_text": "LICENSE.txt"
+}

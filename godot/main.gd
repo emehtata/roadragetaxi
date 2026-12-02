@@ -54,9 +54,12 @@ var _respawn_pending := false
 var _home_pending := false  # H: choose this yard as home / back home
 var _home_door_pending := false  # E on foot: into the home at its front door / out again
 var home_first_person := preload("res://home_first_person.gd").new()
-var interior_3d := false
-var _interior_3d_failed := false
-var home_walk := preload("res://home_walk.gd").new()  # inside the home (state home_door.indoors)
+var _home_entry_rejected := false
+var _home_plan_started := 0
+var _home_entry_notice: Label
+var _home_notice_until := 0
+var _home_world_hidden := false
+var _home_world_was_visible := true
 const SiteSounds := preload("res://site_sounds.gd")
 var _sites := {}  # site_sounds.gd: the nearest playground, campfire, beer garden and building site
 var _sites_left := 0.0  # seconds to the next sample
@@ -168,13 +171,17 @@ func _exit_tree() -> void:
 
 
 func _ready() -> void:
+	var unsupported := preload("res://graphics_settings.gd").unsupported_option(OS.get_cmdline_user_args())
+	if unsupported != "":
+		printerr(unsupported)
+		get_tree().quit(2)
+		return
 	camera.viewport = get_viewport()
 	camera.apply()
 	Buildings3DScript.world_camera = camera
 	add_child(nightclubs)
 	add_child(car_stereos)
-	if graphics.has("buildings_3d"):
-		MapChunk.buildings_3d = graphics["buildings_3d"]
+	MapChunk.buildings_3d = true
 	MapChunk.forest_canopy = graphics.get("forest_canopy", true)  # like the buildings: for the whole session
 	_apply_language()
 	_build_help()
@@ -183,8 +190,21 @@ func _ready() -> void:
 		var coach := Tutorial.new()
 		coach.main = self
 		$Ui.add_child(coach)
-	add_child(home_walk)
 	add_child(home_first_person)
+	_home_entry_notice = Label.new()
+	_home_entry_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_home_entry_notice.offset_left = -300
+	_home_entry_notice.offset_right = 300
+	_home_entry_notice.offset_top = -150
+	_home_entry_notice.offset_bottom = -60
+	_home_entry_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_home_entry_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_home_entry_notice.add_theme_color_override("font_color", Color("ffcd1a"))
+	_home_entry_notice.add_theme_color_override("font_shadow_color", Color.BLACK)
+	_home_entry_notice.add_theme_constant_override("shadow_outline_size", 4)
+	_home_entry_notice.visible = false
+	_home_entry_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$Ui.add_child(_home_entry_notice)
 	$Ui.add_child(door_marks)  # a screen-space world marker, under the HUD
 	$Ui.move_child(door_marks, labels.get_index() + 1)
 	add_child(weather)
@@ -248,8 +268,6 @@ func _ready() -> void:
 				_bench = float(args[i + 1])
 				_bench_left = _bench
 				Perf.keep_all = true
-			"--buildings":  # godot-21: "2d" the radial 2D renderer, "3d" (default) the 3D building layer
-				MapChunk.buildings_3d = "--rtx" in args or args[i + 1] != "2d"
 			"--building-fov":  # godot-22: try a 3D building camera FOV (degrees)
 				preload("res://buildings_3d.gd").FOV = float(args[i + 1])
 			"--compass":
@@ -329,7 +347,7 @@ func set_graphics(options: Dictionary) -> void:
 
 
 func _apply_graphics() -> void:
-	map_layer.set_shadows_enabled(MapChunk.buildings_3d and graphics.get("buildings_3d", true) and graphics.get("shadows", true))
+	map_layer.set_shadows_enabled(graphics.get("shadows", true))
 	weather.precipitation_enabled = graphics.get("precipitation", true)
 	weather.ripples_enabled = graphics.get("water_ripples", true)
 	weather.splashes_enabled = graphics.get("splashes", true)
@@ -353,7 +371,7 @@ func _apply_graphics() -> void:
 		_picture.visible = not (is_equal_approx(brightness, 1.0) and is_equal_approx(contrast, 1.0))
 		_picture.material.set_shader_parameter("brightness", brightness)
 		_picture.material.set_shader_parameter("contrast", contrast)
-	# 3D/2D geometry stays consistent across loaded and incoming chunks until the next session.
+	# Forest geometry stays consistent across loaded and incoming chunks until the next session.
 
 
 func set_language(value: String) -> void:
@@ -363,6 +381,9 @@ func set_language(value: String) -> void:
 
 
 func _apply_language() -> void:
+	home_first_person.language = language
+	if _home_entry_notice != null:
+		_home_entry_notice.text = T.text("home_entry_failed", language)
 	hud.language = language
 	MapChunk.language = language
 	phone.set_language(language)
@@ -380,8 +401,14 @@ func _on_connection(up: bool) -> void:
 	if not up:
 		_lower_binoculars()
 		home_first_person.leave()
-		home_walk.leave()
+		_set_home_exterior_hidden(false)
+		drive.clear()
 		_home_plan_asked = false
+		_home_entry_rejected = false
+		_home_door_pending = false
+		_home_notice_until = 0
+		if _home_entry_notice != null:
+			_home_entry_notice.visible = false
 	print("simulation ", "connected" if up else "disconnected")
 	phone.set_connected(up)
 	if not up:  # a new connection starts over: header, chunks, states
@@ -511,6 +538,9 @@ func _input(event: InputEvent) -> void:
 		if home_first_person.handle_input(event):
 			get_viewport().set_input_as_handled()
 		return
+	if _home_plan_asked or _home_entry_rejected:
+		drive.clear()
+		return
 	drive.handle(event)
 	if walk_eye and _walk_look(event):
 		get_viewport().set_input_as_handled()
@@ -555,6 +585,8 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if get_tree().paused:
+		return
+	if _home_entry_rejected or (_home_plan_asked and not home_first_person.visible):
 		return
 	if home_first_person.visible:
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -646,7 +678,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_reset_trip_pending = true
 			KEY_E:  # toggles what the simulation shows (it may have stopped the engine: no fuel)
 				var door: Dictionary = entities.shown_state().get("home_door", {})
-				if not entities.shown_state().get("interaction", {}).is_empty() or (door.get("indoors", false) and (not home_walk.visible or home_walk.at_exit())):
+				if not entities.shown_state().get("interaction", {}).is_empty() or (door.get("indoors", false) and home_first_person.at_exit()):
 					_home_door_pending = true  # on foot: what the server offers here (taxi door, house door, building; it checks again), or out of the house
 				elif not entities.shown_state().get("on_foot", true) and not _interact_pending:
 					_engine_on = not bool(entities.shown_state().get("player", {}).get("engine_on", _engine_on))
@@ -858,6 +890,8 @@ func chase_mouse_wanted(paused := get_tree().paused) -> bool:
 
 ## The phone or the pause menu opened or closed: free or take back the cursor.
 func _refresh_chase_mouse(paused := get_tree().paused) -> void:
+	if home_first_person.visible:
+		return  # the indoor controller owns capture, including hidden exterior phone offers
 	if _chase_live():
 		_cursor_freed = not chase_mouse_wanted(paused)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if chase_mouse_wanted(paused) and _may_capture() else Input.MOUSE_MODE_VISIBLE
@@ -1088,11 +1122,9 @@ func _present(state: Dictionary) -> void:
 	if home_first_person.visible:
 		var indoor_position := home_first_person.player.position
 		audio.update_footsteps(true, Vector2(indoor_position.x, -indoor_position.z), "pedestrian.footsteps_indoor")
-	elif home_walk.visible:  # walking a floor plan: its own steps, the outdoors muffled
-		audio.update_footsteps(true, home_walk.at, "pedestrian.footsteps_indoor")
 	else:
 		audio.update_footsteps(state.get("on_foot", false), audio.player_at)
-	audio.set_indoors(home_walk.visible or home_first_person.visible)
+	audio.set_indoors(home_first_person.visible)
 	for event in entities.buffer.take_due_events(entities.now()):
 		events_presented += 1
 		if event.get("type") == "phone_result":
@@ -1112,7 +1144,7 @@ func _present(state: Dictionary) -> void:
 	var speed: float = absf(state["player"].get("speed", 0.0))
 	audio.set_loop("engine", 0.6 if driving else 0.0, minf(1.0 + speed / 25.0, 2.2))
 	audio.set_loop("damaged_steam", 0.35 if state.get("taxi", {}).get("taxi_smoke_timer", 0.0) > 0.0 else 0.0)
-	var calendar = state.get("calendar")
+	var calendar: Dictionary = state.get("calendar", {}) if state.get("calendar") is Dictionary else {}
 	var darkness: float = calendar.get("darkness", 0.0) if typeof(calendar) == TYPE_DICTIONARY else -1.0
 	var view := _view_rect()
 	if typeof(calendar) == TYPE_DICTIONARY:
@@ -1283,14 +1315,8 @@ func _present(state: Dictionary) -> void:
 		_update_debug(state)
 
 
-func set_interior_options(first_person: bool, sensitivity: float, chase_sensitivity := 0.003) -> void:
+func set_interior_options(sensitivity: float, chase_sensitivity := 0.003) -> void:
 	chase_mouse_sensitivity = clampf(chase_sensitivity, 0.0005, 0.006)
-	if interior_3d != first_person:
-		home_first_person.leave()
-		home_walk.leave()
-		drive.clear()
-		_interior_3d_failed = false
-	interior_3d = first_person
 	home_first_person.mouse_sensitivity = clampf(sensitivity, 0.0005, 0.006)
 	if is_instance_valid(home_first_person.player):
 		home_first_person.player.mouse_sensitivity = home_first_person.mouse_sensitivity
@@ -1315,39 +1341,82 @@ func set_chase_zoom(sensitivity: float, walk_min: float, walk_max: float, car_mi
 	camera_modes.car_max_m = maxf(car_max, car_min)
 
 
-## The server owns entry/exit; both indoor views consume the same freshly requested plan.
+## The server owns entry/exit. Failed presentation requests one exit, then waits for its acknowledgement.
 func _home_view(state: Dictionary) -> void:
 	if get_tree().paused:
 		return
+	if _home_entry_notice != null:
+		_home_entry_notice.visible = _home_entry_rejected or Time.get_ticks_msec() < _home_notice_until
 	var indoors: bool = state.get("home_door", {}).get("indoors", false)
-	home_walk.is_home = state.get("home_door", {}).get("is_home", false)
-	home_first_person.is_home = home_walk.is_home
+	home_first_person.is_home = state.get("home_door", {}).get("is_home", false)
 	if not indoors:
-		if home_first_person.visible:
+		var nearby_doors: Array = state.get("home_door", {}).get("doors", [])
+		if state.get("on_foot", false) and not nearby_doors.is_empty():
+			var furniture_loader = preload("res://home_furniture_3d.gd")
+			furniture_loader.request_sources()
+			furniture_loader.sources_ready()
+		if home_first_person.visible or _home_plan_asked:
 			drive.clear()
 		home_first_person.leave()
-		home_walk.leave()
+		_set_home_exterior_hidden(false)
 		_home_plan_asked = false
-		_interior_3d_failed = false
+		_home_entry_rejected = false
 		return
-	if home_first_person.visible or home_walk.visible:
+	if home_first_person.visible:
+		_set_home_exterior_hidden(true)
 		return
+	if _home_entry_rejected:
+		return
+	drive.clear()
 	if not _home_plan_asked:
-		sim.home_plan = {}  # a different house may have been selected since the last visit
-		_home_plan_asked = sim.send_home_interior()
+		preload("res://home_furniture_3d.gd").request_sources()
+		sim.home_plan = {}
+		_home_plan_asked = true
+		_home_plan_started = Time.get_ticks_msec()
+		if not sim.send_home_interior():
+			_reject_home_entry()
 		return
-	if not sim.home_plan.has("footprint"):
+	var elapsed := Time.get_ticks_msec() - _home_plan_started
+	if sim.home_plan.is_empty():
+		if elapsed >= 10000:
+			_reject_home_entry()
 		return
-	home_walk.language = language
+	if sim.home_plan.has("error"):
+		_reject_home_entry()
+		return
+	var furniture_loader = preload("res://home_furniture_3d.gd")
+	if not furniture_loader.sources_ready():
+		if furniture_loader.load_elapsed_msec() >= 60000:
+			_reject_home_entry()
+		return
 	home_first_person.language = language
-	if interior_3d and not _interior_3d_failed:
-		if home_first_person.enter(sim.home_plan):
-			drive.clear()
-			return
-		_interior_3d_failed = true
-		push_warning("3D interior has no safe spawn; using the 2D interior")
-	home_walk.notice = T.text("home_3d_fallback", language) if _interior_3d_failed else ""
-	home_walk.enter(sim.home_plan)
+	if not home_first_person.enter(sim.home_plan):
+		_reject_home_entry()
+	else:
+		_set_home_exterior_hidden(true)
+
+
+## The opaque interior covers the exterior; retain its nodes/streaming without drawing it twice.
+func _set_home_exterior_hidden(hidden: bool) -> void:
+	if map_layer.buildings_3d == null or hidden == _home_world_hidden:
+		return
+	if map_layer.buildings_3d != null:
+		var world: Node3D = map_layer.buildings_3d._world
+		if hidden:
+			_home_world_was_visible = world.visible
+		world.visible = false if hidden else _home_world_was_visible
+	_home_world_hidden = hidden
+
+
+func _reject_home_entry() -> void:
+	drive.clear()
+	home_first_person.leave()
+	_home_entry_rejected = true
+	_home_door_pending = true
+	_home_notice_until = Time.get_ticks_msec() + 10000
+	if _home_entry_notice != null:
+		_home_entry_notice.text = T.text("home_entry_failed", language)
+		_home_entry_notice.visible = true
 
 
 ## The nearest moving train rumbles from where it is (one train is enough).
@@ -1655,6 +1724,8 @@ static func wind_arrow(wind_from_deg: float) -> String:
 ## One command to the simulation (it validates and applies it). The
 ## presses (F, G) go out once, in the next command only.
 func send(controls: Dictionary) -> void:
+	if _home_plan_asked or _home_entry_rejected:
+		controls = {}
 	var outside: bool = entities.shown_state().get("on_foot", true)
 	if outside:
 		_engine_on = bool(entities.shown_state().get("player", {}).get("engine_on", _engine_on))

@@ -1,0 +1,47 @@
+{
+ "slug": "toilet",
+ "triangles": 14388,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "toilet.glb",
+   "bytes": 1356920
+  },
+  "blend": {
+   "name": "toilet.blend",
+   "bytes": 1028396
+  },
+  "fbx": {
+   "name": "toilet.fbx",
+   "bytes": 2320908
+  },
+  "obj": {
+   "name": "toilet-obj.zip",
+   "bytes": 1087958
+  },
+  "usdz": {
+   "name": "toilet.usdz",
+   "bytes": 2155631
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "0.380 x 0.645 x 0.806",
+  "triangles": 14388,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-09-26",
+  "set": "Cozy Home Kit",
+  "real_size": "close-coupled floor toilet, 0.39 x 0.65 x 0.80 m, seat height 0.43 m",
+  "notes": "seat ('toilet_seat') and lid ('toilet_lid') are separate objects; both pivot on the hinge axis (parallel to X, 43 cm above floor, just in front of the tank). Rotate about local X to open. Water surface is a separate glossy object."
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

@@ -18,7 +18,6 @@ help:
 		'install                Create .venv and install project dependencies' \
 		'dem80-windows          Copy ~/.cache/RoadRageTrip/dem80 to Windows %LOCALAPPDATA% (WSL)' \
 	'run                    Start the game with the 3D outdoor view (native Windows Godot under WSL)' \
-		'run-2d                 Start the game with the 2D outdoor view' \
 		'run-windows            Start native Windows Godot with its Windows Python server' \
 		'run-rtx                Experimental NVIDIA path tracing (WINDOWS_RTX_GODOT, RTX_QUALITY=native|quality)' \
 		'run-debug              Start the game with DEBUG logging' \
@@ -65,8 +64,6 @@ dem80-windows:
 run: dem80-windows
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w "$$PWD/tools/run-windows.ps1")" -Godot "$(WINDOWS_GODOT)"
 
-run-2d: run-windows
-
 run-debug:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w "$$PWD/tools/run-windows.ps1")" -Godot "$(WINDOWS_GODOT)" -DebugLogging
 
@@ -76,15 +73,16 @@ else
 run: godot/.godot/import-stamp
 	$(GODOT) --path godot $(RENDERER)
 
-run-2d: godot/.godot/import-stamp
-	$(GODOT) --path godot $(RENDERER) -- --outdoor-2d
-
 run-debug: godot/.godot/import-stamp
 	$(GODOT) --path godot $(RENDERER) -- --log-level DEBUG
 
 run-pbf: godot/.godot/import-stamp
 	$(GODOT) --path godot $(RENDERER) -- --osm-source pbf
 endif
+
+run-2d:
+	@echo "run-2d is unsupported. Use make run for the 3D game." >&2
+	@exit 2
 
 run-windows:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$$(wslpath -w "$$PWD/tools/run-windows.ps1")" -Godot "$(WINDOWS_GODOT)"

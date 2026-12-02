@@ -1,0 +1,21 @@
+{
+  "model": "Bookshelf",
+  "kit": "Cozy Home Kit",
+  "source": "Grab3D",
+  "license": "CC0-1.0",
+  "source_url": "https://grab3d.com/models/furniture/bookshelf/",
+  "kit_url": "https://grab3d.com/kits/cozy-home/",
+  "download_url": "https://grab3d.com/dl/bookshelf/bookshelf.glb",
+  "retrieved": "2026-12-01",
+  "download_filename": "bookshelf.glb",
+  "sha256": "a9ddd40a942641c1e74ab0c0460708f92764e288ca4a25ca832e6d0a25dc4420",
+  "triangles": 19334,
+  "mesh_count": 2,
+  "material_names": [
+    "bookshelf_body_pbr",
+    "bookshelf_plant_pbr"
+  ],
+  "source_dimensions_m_xyz": "0.824 x 0.314 x 1.800",
+  "source_manifest": "manifest.json",
+  "license_text": "LICENSE.txt"
+}

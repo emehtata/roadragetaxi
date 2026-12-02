@@ -821,9 +821,9 @@ func test_settings_help() -> void:
 	shell._confirm_reset_career()
 	check(shell._focusables.size() == 2 and shell._focusables[0].text == shell._t("cancel"), "reset career asks first, Cancel first")
 	shell._settings_menu()
-	check(shell._focusables.size() == 9 and shell._focusables[6].text.begins_with(shell._t("setup_wizard")) and shell._focusables[7].text.begins_with(shell._t("tutorial")), "settings: six categories, the setup wizard, the tutorial and Back")
+	check(shell._focusables.size() == 8 and shell._focusables[5].text.begins_with(shell._t("setup_wizard")) and shell._focusables[6].text.begins_with(shell._t("tutorial")), "settings: five categories, the setup wizard, the tutorial and Back")
 	var help_count := 0
-	for category in ["general", "gameplay", "graphics", "audio", "maps", "experimental"]:
+	for category in ["general", "gameplay", "graphics", "audio", "maps"]:
 		shell.call("_" + category + "_menu")
 		check(shell._back_action == Callable(shell, "_settings_menu"), "settings: %s returns to categories" % category)
 		var category_help: Array = shell._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "?")
@@ -1333,7 +1333,7 @@ func test_graphics_settings() -> void:
 	main.set_graphics(Graphics.read(reloaded))
 	root.add_child(main)
 	main.phone.close()
-	check(not MapChunk.buildings_3d, "graphics: new session selects the existing 2D fallback")
+	check(MapChunk.buildings_3d, "graphics: every new session uses the supported 3D world")
 	check(not MapChunk.forest_canopy, "graphics: the session without the forest canopy")
 	var flat_forest := MapLayer.new()
 	root.add_child(flat_forest)
@@ -1353,10 +1353,10 @@ func test_graphics_settings() -> void:
 	check(weather.particles == positions and weather.splashes.is_empty(), "graphics: disabled particles and splashes stop work")
 	check(state == original, "graphics: weather/driving state is untouched")
 	main.set_graphics(Graphics.DEFAULTS)
-	check(not MapChunk.buildings_3d, "graphics: changing building mode waits until next session")
+	check(MapChunk.buildings_3d, "graphics: live settings preserve the supported 3D world")
 	weather.update(0.1, state, Vector2.ZERO, false)
 	check(weather.precipitation.visible and weather.ripples.visible and weather.particles != positions, "graphics: weather effects resume live")
-	check(main.entities.smoke_enabled and not main.map_layer.shadows_enabled, "graphics: independent effects resume but 2D cannot enable 3D shadows")
+	check(main.entities.smoke_enabled and main.map_layer.shadows_enabled, "graphics: independent effects and shadows resume")
 	main.free()
 	main = load("res://main.tscn").instantiate()
 	main.set_graphics(Graphics.DEFAULTS)
@@ -1390,14 +1390,13 @@ func test_graphics_settings() -> void:
 	first.button_pressed = not first.button_pressed
 	check(shell._settings.get_value("graphics", "shadows") == first.button_pressed, "graphics: toggling saves the matching setting")
 	var shadow_preference: bool = first.button_pressed
-	var buildings = toggles[1]
-	buildings.button_pressed = false
-	check(first.disabled, "graphics: flat buildings disable the shadow control immediately")
-	check(first.button_pressed == shadow_preference, "graphics: disabling shadows preserves the saved preference")
-	for toggle in toggles.slice(2):
-		check(not toggle.disabled, "graphics: other effects do not depend on 3D buildings")
-	buildings.button_pressed = true
-	check(not first.disabled and first.button_pressed == shadow_preference, "graphics: enabling 3D restores the shadow control and preference")
+	for toggle in toggles.slice(1):
+		toggle.button_pressed = false
+		check(not first.disabled and first.button_pressed == shadow_preference, "graphics: shadows remain independent of other effects")
+		check(not toggle.disabled, "graphics: other effects remain independently usable")
+		toggle.button_pressed = true
+	check(not Graphics.DEFAULTS.has("buildings_3d"), "graphics: unsupported renderer selector is absent")
+
 	shell.free()
 
 
@@ -3752,6 +3751,8 @@ func test_rest_of_static_world() -> void:
 
 ## Disabling 3D uses exact flat footprints, never projected facades.
 func test_buildings_2_5d() -> void:
+	var previous_3d: bool = MapChunk.buildings_3d
+	MapChunk.buildings_3d = false  # explicit legacy geometry fixture until phase 6 removes this builder
 	var box := PackedVector2Array([Vector2.ZERO, Vector2(20, 0), Vector2(20, 10), Vector2(0, 10)])
 	var style := [[92, 57, 48], 1, 100.0, [], [158, 105, 82], 30, 0]
 	var out := B25.build([box], [style], Vector2.ZERO)
@@ -3788,6 +3789,7 @@ func test_buildings_2_5d() -> void:
 	check(map._buildings.get_child_count() == 1, "a chunk's buildings go with it")
 	check(map.find_children("*", "CollisionObject2D", true, false).is_empty(), "no collision")
 	map.free()
+	MapChunk.buildings_3d = previous_3d
 
 
 static func _area(polygons: Array) -> float:

@@ -17,3 +17,37 @@ def test_forward_plus_vulkan_and_removed_flags():
     startup = (ROOT / "godot/startup.gd").read_text(encoding="utf-8")
     assert "get_video_adapter_name" in startup and "Unsupported device" in startup
     assert "RENDERER_ARGS" in (ROOT / "tools/visual_quality_audit.py").read_text(encoding="utf-8")
+
+
+def test_removed_make_target_rejects_before_launch():
+    import subprocess
+    result = subprocess.run(["make", "run-2d"], cwd=ROOT, capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "make run" in result.stdout + result.stderr
+
+
+def test_removed_visual_view_rejected_before_server(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("visual_test", ROOT / "tools/visual_test.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    import pytest
+    with pytest.raises(ValueError, match="3D"):
+        module.run_one({"id": "legacy", "view": "2d"}, "2026-06-20T15:00", tmp_path)
+
+
+def test_removed_game_flags_exit_before_server_launch(tmp_path):
+    import os
+    import subprocess
+    godot = Path("/home/ubuntu/tools/godot/Godot_v4.7.2-stable_linux.x86_64")
+    if not godot.exists():
+        import pytest
+        pytest.skip("Linux headless Godot not installed")
+    for args in [["--outdoor-2d"], ["--buildings", "2d"], ["--buildings=2d"]]:
+        result = subprocess.run([str(godot), "--headless", "--path", str(ROOT / "godot"), "--", *args],
+                                capture_output=True, text=True, timeout=30,
+                                env=dict(os.environ, XDG_DATA_HOME=str(tmp_path)))
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "Unsupported option" in result.stdout + result.stderr
+        assert "make run" in result.stdout + result.stderr
+        assert "cities from the simulation" not in result.stdout + result.stderr

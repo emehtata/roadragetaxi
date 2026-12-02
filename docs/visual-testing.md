@@ -35,7 +35,7 @@ plus `--preset CITY`, a `--bbox` of `box_km` around the pose and
 fully wet, clear and snow dry).
 
 The Godot client gets `--visual-test scenario.json` (and `--zoom`,
-`--outdoor-3d` unless `"view": "2d"`). `godot/visual_test.gd` then checks
+the supported 3D world). `godot/visual_test.gd` then checks
 every frame, and only when **all** of these hold for 60 consecutive frames
 does it measure and capture:
 
@@ -103,7 +103,7 @@ Scenarios live in `tools/visual_scenarios.json`. Fields:
 | `wetness` | `[min, max]` road wetness required |
 | `sun_altitude_deg` | `[min, max]` the light the scenario needs |
 | `zoom` | camera zoom factor (the camera is top-down, following the vehicle) |
-| `view` | `3d` (default) or `2d` |
+| `view` | `3d` (default); legacy `2d` scenarios reject before server launch |
 | `requires` | `lamps_in_view`, `buildings_in_view` minimums; `ground_rise`: `[x, y, m]`, ready only when the ground at (x, y) is m metres above the pose's (a `--test-hill` is loaded); `airborne_frames`: the run fails if the taxi was in the air for fewer frames; `body_pitch`: `{kind: rad}`, ready only when the last drawn body of each kind (`bus`, `tram`...) is pitched at least that much with the ground; `bodies_on_ground`: `[lineup m, traffic m]`, ready only when every drawn model's wheel points are within that of the surface of its own layer (the rails for trains), the standing lineup and the moving traffic judged apart; `rider_parts`: ready only when a rider mesh with at least a walking person's vertex count was built; `riders_near`: `[max m, min px, kind]`, ready only when a riding `kind` (bicycle, motorcycle, e_scooter) is on screen within that distance of the camera and at least that tall; `notice_contains`: a HUD notice with that text, wholly on screen (the data-source notice's ~15 s clock is held while it is checked) |
 | `requires.world_fx` | Phase 4 (docs/architecture/world-markers.md): a list of shared-world effect batches (`decorations`, `ghosts`, `christmas`, `flags`, `bonfires`, `fireworks`, `ripples`, `splashes`, `entity_marks`, ...). Each must be visible in the 3D world with its first object projected inside the screen; the not-ready message names the offset from the camera. |
 | `requires.labels_drawn` | The label overlay is on (`godot_args: ["--labels", "2"]`) and bound to the live Camera3D projection. |
@@ -175,3 +175,38 @@ For any change that needs visual verification:
 Never place a vehicle at unchecked coordinates, assume a chunk or the
 weather is ready, use a screenshot of an unready scene, call compilation a
 visual check, or change game behaviour to make a test pass.
+
+
+### Phase 5 interiors and settings
+
+`phase5_furniture_*_eye` scenarios extend the sourced Oulu `vqa_indoor_hint_1280`
+exterior readiness and use the Python generator's rectangle fixture index 0. The
+actual HomeFirstPerson controller is placed at the containing room's label point,
+looking at the target. Readiness requires a current interior camera, loaded floor,
+grounded player and every furniture envelope corner on screen at useful pixel size.
+The fixture records source/kind; screenshots must show the complete authored shape.
+
+`phase5_house_entry_exit_{third,top,eye}` walks from the existing mapped Oulu house
+pose to the nearest server-published house door and sends E. It requires the real
+server's indoor state, a safely grounded 3D player and E at the threshold before
+exit; the accepted result records outdoor acknowledgement, unchanged exterior camera
+mode and world cleanup. `interior.png` records the entered view and `screenshot.png`
+the restored exterior. `phase5_house_entry_rejected` injects only a malformed plan
+response while retaining that real server entry/exit exchange; the final frame must
+show localized rejection guidance outside.
+
+`phase5_{gameplay,credits}_{fi,en,de}_800` uses actual startup menus and an in-memory
+legacy ConfigFile to render migrated gameplay sliders and each language's visible
+Cozy Home attribution. No player saves/settings are written by this fixture.
+
+
+`phase5_furniture_all_eye` reuses one loaded sourced exterior and captures
+`furniture_<kind>.png` for every existing furniture kind. Each target gets its own
+current-camera, floor, collision-free eye position, useful projected-size and complete
+screen-envelope checks; every capture rechecks ordinary readiness. Its result stores
+per-kind source, viewport CPU/GPU timing and construction cost.
+`phase5_house_entry_camera_cycle` repeats actual server entry/exit in chase, top and
+FPS modes in one loaded world, requiring ordinary readiness on both sides. Exterior
+captures wait for `frame_post_draw` after teardown so they cannot read the previous
+interior framebuffer. Per-cycle records include construction time, interior GPU time,
+draws/VRAM, restored camera and freed world; image inspection is still required.

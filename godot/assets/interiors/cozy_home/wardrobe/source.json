@@ -1,0 +1,23 @@
+{
+  "model": "Wardrobe",
+  "kit": "Cozy Home Kit",
+  "source": "Grab3D",
+  "license": "CC0-1.0",
+  "source_url": "https://grab3d.com/models/furniture/wardrobe/",
+  "kit_url": "https://grab3d.com/kits/cozy-home/",
+  "download_url": "https://grab3d.com/dl/wardrobe/wardrobe.glb",
+  "retrieved": "2026-12-01",
+  "download_filename": "wardrobe.glb",
+  "sha256": "df52a981fb3ee3a936c0fad8517a33a780afcffbe46e3f199c4f5317aa07c8ae",
+  "triangles": 20364,
+  "mesh_count": 4,
+  "material_names": [
+    "wardrobe_body_pbr",
+    "wardrobe_door_l_pbr",
+    "wardrobe_door_r_pbr",
+    "wardrobe_drawer_pbr"
+  ],
+  "source_dimensions_m_xyz": "1.036 x 0.622 x 1.896",
+  "source_manifest": "manifest.json",
+  "license_text": "LICENSE.txt"
+}

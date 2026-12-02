@@ -33,7 +33,7 @@ res://tests/planet_sky.gd
 res://tests/precipitation_3d.gd
 res://tests/animal_audio.gd
 res://tests/rtx_trial.gd
-res://tests/home_walk.gd
+res://tests/interior_settings.gd
 res://tests/home_interior_3d.gd
 res://tests/home_first_person.gd
 res://tests/phone_apps.gd

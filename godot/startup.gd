@@ -63,6 +63,11 @@ func _t(key: String) -> String:
 
 
 func _ready() -> void:
+	var unsupported := Graphics.unsupported_option(OS.get_cmdline_user_args())
+	if unsupported != "":
+		printerr(unsupported)
+		get_tree().quit(2)
+		return
 	var rtx := preload("res://rtx_trial.gd")
 	if rtx.requested():
 		var report := rtx.probe(rtx.quality())
@@ -71,6 +76,8 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 	var first_run := _settings.load("user://settings.cfg") != OK or not _settings.has_section_key("game", "language")
+	if Graphics.migrate(_settings):
+		_settings.save("user://settings.cfg")
 	_language = _settings.get_value("game", "language", "en")
 	AudioManager.ensure_buses()
 	for bus in ["Master"] + AudioManager.BUSES:
@@ -396,6 +403,7 @@ static func credits_text(language := "en") -> String:
 		T.text("credits_urban_street", language),
 		T.text("credits_cozy_retro_cars", language),
 		T.text("credits_cozy_nature", language),
+		T.text("credits_cozy_home", language),
 		T.text("credits_star_sky", language),
 		T.text("credits_planet_sky", language),
 		T.text("credits_carousel", language),
@@ -1020,7 +1028,6 @@ func _settings_menu() -> void:
 	_button(_t("graphics") + " >", _graphics_menu)
 	_button(_t("settings_audio") + " >", _audio_menu)
 	_button(_t("settings_maps") + " >", _maps_menu)
-	_button(_t("settings_experimental") + " >", _experimental_menu)
 	if _game == null:  # the guide ends in the main menu
 		_button(_t("setup_wizard") + " >", _start_guide)
 		_button(_t("tutorial") + " >", _start_tutorial)
@@ -1052,8 +1059,7 @@ func _general_menu() -> void:
 
 func _apply_interior_settings() -> void:
 	if is_instance_valid(_game) and _game.has_method("set_interior_options"):
-		_game.set_interior_options(_settings.get_value("experimental", "interior_3d", false),
-			_settings.get_value("game", "interior_mouse_sensitivity", 0.002),
+		_game.set_interior_options(_settings.get_value("game", "interior_mouse_sensitivity", 0.002),
 			_settings.get_value("game", "chase_mouse_sensitivity", 0.003))
 	if is_instance_valid(_game) and _game.has_method("set_chase_zoom"):
 		_game.set_chase_zoom(_settings.get_value("game", "chase_zoom_sensitivity", 0.1),
@@ -1112,22 +1118,6 @@ func _gameplay_menu() -> void:
 	_body.add_child(intercity_note)
 	if is_instance_valid(_game):
 		_with_help(_button(_t("reset_home"), _confirm_reset_home), "help_reset_home")
-	_settings_back()
-	_focus_menu()
-
-
-func _experimental_menu() -> void:
-	_clear()
-	_title(_t("settings_experimental").to_upper())
-	var interiors := CheckButton.new()
-	interiors.text = _t("interior_3d")
-	interiors.button_pressed = _settings.get_value("experimental", "interior_3d", false)
-	interiors.toggled.connect(func(on: bool):
-		_settings.set_value("experimental", "interior_3d", on)
-		_settings.save("user://settings.cfg")
-		_apply_interior_settings())
-	_with_help(interiors, "help_interior_3d")
-	_focusables.append(interiors)
 	var mouse_row := HBoxContainer.new()
 	var mouse_label := Label.new()
 	mouse_label.text = _t("interior_mouse_sensitivity")
@@ -1236,13 +1226,10 @@ func _graphics_menu() -> void:
 		toggle.toggled.connect(func(on: bool):
 			_settings.set_value("graphics", key, on)
 			_settings.save("user://settings.cfg")
-			if key == "buildings_3d":
-				toggles["shadows"].disabled = not on
 			if _game != null:
 				_game.set_graphics(Graphics.read(_settings)))
 		_with_help(toggle, "help_graphics_" + key)
 		_focusables.append(toggle)
-	toggles["shadows"].disabled = not options["buildings_3d"]
 	for key in Graphics.LEVELS:
 		var row := HBoxContainer.new()
 		var label := Label.new()

@@ -1,5 +1,4 @@
-## The client starts in the 3D outdoor view with no flag; --outdoor-2d keeps the 2D view; 3 shows the driver-eye view, I does nothing driving or on foot; on foot 1/3 walk first person, 2 top.
-## Run with `-- --outdoor-2d` (test_outdoor_2d_flag re-runs this script so) it only checks the 2D flag.
+## Supported launches always render 3D; retired selectors reject before startup.
 extends SceneTree
 
 const MapChunk := preload("res://map_chunk.gd")
@@ -21,16 +20,13 @@ func _run() -> void:
 	var game: Node = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
-	if "--outdoor-2d" in OS.get_cmdline_user_args():
-		check(not MapChunk.outdoor_3d, "--outdoor-2d: outdoor_3d is false")
-		quit(failures)
-		return
+
 	test_default_is_3d()
 	test_camera_keys(game)
 	test_on_foot_3_and_1_first_person(game)
 	test_on_foot_2_top_down(game)
 	test_on_foot_i_inert(game)
-	test_outdoor_2d_flag()
+	test_removed_selectors_reject()
 	print("release_3d_default: %d failures" % failures)
 	quit(1 if failures else 0)
 
@@ -91,8 +87,11 @@ func test_on_foot_i_inert(game: Node) -> void:
 		check(game._windshield.visible == shown and game.camera_modes.mode == mode, "on foot KEY_I after %d: inert" % start)
 
 
-func test_outdoor_2d_flag() -> void:
-	var out := []
-	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
-		"--script", "res://tests/release_3d_default.gd", "--", "--outdoor-2d"], out, true)
-	check(code == 0, "--outdoor-2d run: %s" % "".join(out).right(2000))
+func test_removed_selectors_reject() -> void:
+	for selector in [["--outdoor-2d"], ["--buildings", "2d"], ["--buildings=2d"]]:
+		var out := []
+		var args := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"), "--"])
+		args.append_array(PackedStringArray(selector))
+		var code := OS.execute(OS.get_executable_path(), args, out, true)
+		var output := "".join(out)
+		check(code == 2 and output.contains("Unsupported option") and output.contains("make run"), "retired selector rejects with guidance: %s (%d) %s" % [selector, code, output.right(1000)])

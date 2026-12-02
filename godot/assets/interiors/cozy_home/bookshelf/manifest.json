@@ -1,0 +1,47 @@
+{
+ "slug": "bookshelf",
+ "triangles": 19334,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "bookshelf.glb",
+   "bytes": 2897208
+  },
+  "blend": {
+   "name": "bookshelf.blend",
+   "bytes": 2490754
+  },
+  "fbx": {
+   "name": "bookshelf.fbx",
+   "bytes": 4742380
+  },
+  "obj": {
+   "name": "bookshelf-obj.zip",
+   "bytes": 3300423
+  },
+  "usdz": {
+   "name": "bookshelf.usdz",
+   "bytes": 4384263
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "0.824 x 0.314 x 1.800",
+  "triangles": 19334,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-09-26",
+  "set": "Cozy Home Kit",
+  "real_size": "bookshelf 0.80 x 0.30 x 1.80 m, 5 compartments",
+  "notes": "honey wood carcass with cream back panel; about 50 books standing, leaning and lying, potted plant and ceramic vase; books have no text; plant baked as its own mesh for texel density"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

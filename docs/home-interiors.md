@@ -3,7 +3,7 @@
 Choose a home with the existing **H** action while stopped in a detached house's
 yard. Open **Esc → Home floor plan** to inspect it. **Back / Esc** returns to the
 pause menu; Resume returns to driving. On foot at any house's front door, **E**
-goes in and walks its plan; **H** inside makes that house home; **E** at the
+opens its generated 3D interior; **H** inside makes that house home; **E** at the
 front door inside goes out again (see "Entering the home" below).
 The UI and errors support English, Finnish and German.
 
@@ -110,7 +110,7 @@ The bathroom is 2.6 m deep to leave room for the door, toilet and sink.
 `tests/test_home_interior.py` keeps their shapes in local metres. Regression
 checks exercise all three through the server's selected-home and indoor plan
 paths, including rotated and mirrored footprints. Generated plans are also
-fixtures for the Godot floor coverage, collision, spawn and 2D walking checks.
+fixtures for the Godot floor coverage, collision, spawn and first-person checks.
 
 These are generated ground-floor concepts, not surveyed interiors. A footprint
 that cannot support the straight hall receives an open-layout fallback; an
@@ -140,7 +140,7 @@ changes what the simulation may do with the player, so it is server state
 (`SimulationServer._inside` = (house, front door), sent as
 `state.home_door = {indoors, available, is_home}`). The walk itself only moves
 the player figure over a static plan; nothing in the simulation reads it, so it
-stays in Godot (`home_walk.gd`) instead of adding interior coordinates to the
+stays in Godot (`home_first_person.gd`, `home_player_3d.gd`) instead of adding interior coordinates to the
 server's player.
 
 - **Any house:** `home.house_plan` gives every house (`_building_is_house_by_tag`)
@@ -150,10 +150,9 @@ server's player.
 - **In:** command flag `home_door` (E, one press). The server allows it on foot,
   outside, within `DOOR_REACH_M` (2.5 m) of a house's front door (the nearest one).
 - **Indoors:** the map player waits at the door: walking, F (taxi) and R are
-  ignored; the world runs on as usual. The client shows the plan full-screen and
-  walks the street's player figure on the street's tank steering (W/S, A/D, Shift).
-  Collision: inside the footprint, a 0.25 m radius clear of walls (drawn 0.16 m)
-  and furniture. A 0.95 m door leaves 0.15 m either side.
+  ignored; the world runs on as usual. The client opens an isolated 3D world with a
+  CharacterBody3D, mouse look and WASD movement. Walls, furniture, floors and
+  the front-door threshold have real collision. The capsule radius is 0.30 m.
 - **H indoors:** this house becomes home (replacing a home asks first: H again).
   The taxi's home spot is its yard bay, or the doorstep without one; the building
   key is saved as before.
@@ -165,8 +164,11 @@ server's player.
 - **Prompts:** "Press E to go in" ("to enter home" at home) leads the on-foot hint
   while in reach; inside, the hint names E at the door and, if not home, H.
 - **Cost:** one bounded building query around the player per broadcast while on
-  foot, cached doors; the plan is requested once per visit and the client keeps
-  its wall and furniture segments. Per frame: short-step collision checks.
+  foot, cached doors; the plan is requested once per visit; shared source meshes/materials are cached,
+  per-visit furniture/world/controller nodes are freed on exit. The opaque interior
+  suspends the covered exterior world's drawing and restores its previous visibility
+  on exit; streamed map data and simulation continue normally. Collision is
+  handled by the interior physics world.
 
 Generator version 2: real Oulu family houses of 76-83 m² came out as one open
 room (a 30 m² wing got one room, three in all), and one whose hall ends had no
@@ -177,9 +179,53 @@ Checks: `tests/test_home_door.py` (in the taxi, out of reach, any house opens an
 `is_home` tells home apart, the doorstep after leaving, repeated visits, H inside
 with and without a bay and its confirmation, frozen movement through the real
 tick, plan origin), `tests/test_home_interior.py`'s real footprints, and
-`godot/tests/home_walk.gd` on 18 generated plans (start at the door and on the
-floor, every room reachable by a 0.1 m flood fill, nothing outside the footprint,
-walls stop the walker, repeat visits keep one view; a 0.45 m walker fails it).
+`godot/tests/home_first_person.gd` and `home_interior_3d.gd` on 35 generated plans
+(spawn, floor, walls/lintels, furniture fit/collision, movement/input, pause, failure
+rejection and cleanup).
 Rendered and inspected at 1280×720.
 
 Not exercised: a human walking a real save into a real OSM house end to end.
+
+
+## Phase 5: supported 3D interiors (2026-12-01)
+
+3D gameplay interiors are always used. The pause-menu `home_interior.gd` floor-plan
+viewer remains an intentional read-only UI: it has no player/controller or gameplay fallback.
+The former walkable `home_walk.gd` has been removed; `home_plan.gd` only validates plan
+geometry and locates the front door for the first-person view.
+
+A missing/malformed/error plan, a ten-second loading timeout, or an unsafe capsule
+spawn keeps the exterior visible, clears held movement, shows a localized failure
+notice, and sends one existing `home_door` exit command. Exterior input resumes only
+after the server acknowledges outdoors. A rejected request cannot retry every frame.
+Disconnect frees the interior and releases mouse capture; reconnect can request a fresh plan.
+
+Every authoritative furniture footprint has grounded 3D geometry and a matching collision
+envelope. Five fitting Cozy Home sources replace the existing bed/sofa/wardrobe/shelf/toilet
+kinds, retaining all source parts and materials under uniform scale. Their fixed five-scene
+cache starts on background resource threads when an on-foot player is near mapped house doors;
+outdoor startup and ordinary outdoor travel do not load or retain these model textures. This
+keeps first entry responsive while presentation waits for completion instead of blocking on the
+first GLB/texture read. Other kinds use simple
+3D geometry within the same plan footprint. The bathroom-sink kit piece includes a wide
+vanity/mirror; fitting it to the small server sink footprint lowers the basin too far, so it
+is rejected. The Kitchen Table Set combines chairs with its table and does not match the
+independent table/chair rows. Sources, hashes and CC0 notices are retained with the assets.
+
+Runtime fitting uses the polygon's longest edge as local +X and its centre as
+`(map_x, 0, -map_y)`. Bed and toilet sources rotate 90° about Y; other selected
+sources use their original orientation. A 180° turn when needed faces the authored
+front toward the room label point. Every source part uses the same positive uniform
+scale `min(footprint_width / source_width, footprint_depth / source_depth)` after
+that rotation. The source AABB is centred in X/Z and its lowest Y is placed at zero.
+For the ordinary server footprints this gives approximately: bed 0.776×, sofa 0.944×,
+wardrobe 0.965×, bookshelf 1.115× and toilet 1.008×. Rotated plans keep the same fit.
+
+
+Settings loading erases only `graphics.buildings_3d` and `experimental.interior_3d`,
+persists the migrated config, and preserves unrelated sections, home/save files and HUD
+layout. There are no persisted camera-mode keys: `CameraModes.mode` is session state and
+starts at the supported third-person default; top/chase/eye switching is preserved.
+Both mouse sensitivity controls now live in Gameplay. Shadows are independent.
+`--outdoor-2d`, `--buildings` and `--outdoor-3d` are retired with nonzero actionable
+errors before server startup; `make run-2d` directs callers to `make run`.

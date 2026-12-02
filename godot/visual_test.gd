@@ -49,6 +49,13 @@ var _walk_left := 0.0
 var _hud_configured := false
 var _hud_expected := ""
 var _hud_snapshot := {}
+var _home_entry_phase := 0
+var _home_entry_frames := 0
+var _home_entry_camera := -1
+var _home_entry_evidence := {}
+var _home_entry_cycles := []
+var _indoor_furniture_views := []
+var _indoor_target: StaticBody3D
 var _indoor_hint: CanvasLayer
 var _indoor_draws := 0
 var _snow_snapshots := []
@@ -731,11 +738,33 @@ func _process(delta: float) -> void:
 		main.phone.close()
 	if scenario.has("hud_fixture"):
 		_show_hud_fixture()
+	if scenario.has("home_entry") and _walk_phase == 6:
+		_home_entry(delta)
 	if scenario.has("indoor_hint"):
-		if not is_instance_valid(_indoor_hint) and check().is_empty():
+		preload("res://home_furniture_3d.gd").request_sources()
+		var furniture_ready := preload("res://home_furniture_3d.gd").sources_ready()
+		if not is_instance_valid(_indoor_hint) and furniture_ready and check().is_empty():
 			_show_indoor_hint()
 		_indoor_draws += 1
+		if scenario["indoor_hint"].get("resize_cycle", false) and is_instance_valid(_indoor_hint):
+			if _indoor_draws == 1:
+				main.get_window().size = Vector2i(1280, 720)
+			elif _indoor_draws == 10:
+				main.get_window().size = Vector2i(640, 480)
+			elif _indoor_draws == 20:
+				_indoor_hint.set_paused(true)
+			elif _indoor_draws == 30:
+				_indoor_hint.set_paused(false)
+				_indoor_hint.release_mouse()
+			elif _indoor_draws == 40:
+				main.get_window().size = Vector2i(scenario["resolution"][0], scenario["resolution"][1])
 	var missing := check()
+	if scenario.has("home_entry") and _home_entry_phase != 4:
+		missing.append("authoritative house entry/exit not completed (phase %d)" % _home_entry_phase)
+	elif scenario.get("home_entry", {}).get("reject", false):
+		var notice: Label = main._home_entry_notice
+		if not notice.is_visible_in_tree() or notice.text != main.T.text("home_entry_failed", main.language) or not main.get_viewport().get_visible_rect().encloses(notice.get_global_rect()):
+			missing.append("localized rejection notice not wholly visible outside")
 	if scenario.has("indoor_hint"):
 		missing.append_array(_indoor_hint_readiness())
 	if _measuring:
@@ -795,6 +824,99 @@ func _process(delta: float) -> void:
 		main.get_tree().quit(1)
 
 
+## Walk to an authoritative mapped door, enter via E, then exit via E (or reject a bad response).
+func _home_entry(_delta: float) -> void:
+	var state: Dictionary = main.entities.shown_state()
+	var indoors: bool = state.get("home_door", {}).get("indoors", false)
+	var reject: bool = scenario["home_entry"].get("reject", false)
+	if reject and _home_entry_phase >= 3:
+		main._home_notice_until = Time.get_ticks_msec() + 1000  # keep the localized failure visible through readiness
+		main._home_entry_notice.visible = true
+	if _home_entry_phase == 0:
+		_home_entry_camera = main.camera_modes.mode
+		var doors: Array = state.get("home_door", {}).get("doors", [])
+		if doors.is_empty():
+			var walker: Dictionary = state.get("player_pedestrian", {})
+			var approach: Array = scenario["home_entry"].get("approach", [427394.17, 7210750.54])
+			var direction := Vector2(approach[0] - float(walker.get("x", 0.0)), approach[1] - float(walker.get("y", 0.0)))
+			main.look_yaw = direction.angle()
+			main.send({"forward": 1.0, "turn": 0.0, "look_heading": direction.angle(), "strafe": 0.0})
+			return
+		var walker: Dictionary = state.get("player_pedestrian", {})
+		var at := Vector2(walker.get("x", 0.0), walker.get("y", 0.0))
+		var door: Array = doors[0]
+		var outward := Vector2.from_angle(door[2])
+		var taxi: Dictionary = state["player"]
+		var taxi_at := Vector2(taxi["x"], taxi["y"])
+		var target := Vector2(door[0], door[1]) + outward * 0.8
+		var left := target + outward.orthogonal() * 1.8
+		var right := target - outward.orthogonal() * 1.8
+		target = left if left.distance_squared_to(taxi_at) > right.distance_squared_to(taxi_at) else right
+		var direction := target - at
+		main.look_yaw = direction.angle()
+		if state.get("interaction", {}).get("kind", "") == "house_door":
+			main.send({})
+			_home_entry_frames += 1
+			if _home_entry_frames >= 20:
+				main._home_door_pending = true
+				main.send({})
+				_home_entry_phase = 1
+				_home_entry_frames = 0
+		else:
+			_home_entry_frames = 0
+			main.send({"forward": 1.0, "turn": 0.0, "look_heading": direction.angle(), "strafe": 0.0})
+	elif _home_entry_phase == 1:
+		if reject and indoors and main._home_plan_asked and not main.home_first_person.visible:
+			main.sim.home_plan = {"error": "home_unavailable"}  # malformed response fixture, server entry/exit remains real
+		if reject and main._home_entry_rejected:
+			_home_entry_evidence = {"authoritative_indoors": indoors, "rejected": true, "notice": main._home_entry_notice.text}
+			_home_entry_phase = 3
+		elif not reject and indoors and main.home_first_person.visible:
+			RenderingServer.viewport_set_measure_render_time(main.home_first_person._viewport.get_viewport_rid(), true)
+			_home_entry_phase = 2
+	elif _home_entry_phase == 2:
+		var view = main.home_first_person
+		view.release_mouse()
+		_home_entry_frames += 1
+		if view.player.is_on_floor() and view.at_exit() and _home_entry_frames >= 60 and check().is_empty():
+			var modes: Array = scenario["home_entry"].get("cameras", [])
+			var name := "interior.png" if modes.is_empty() else "interior_%s.png" % modes[_home_entry_cycles.size()]
+			main.get_viewport().get_texture().get_image().save_png(out_dir.path_join(name))
+			_home_entry_evidence = {"authoritative_indoors": true, "on_floor": true, "at_exit": true,
+				"ordinary_readiness": check(), "build_ms": view.build_ms,
+				"interior_gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view._viewport.get_viewport_rid()),
+				"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+				"video_memory_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+				"furniture": view._viewport.find_children("Furniture", "Node3D", true, false)[0].get_child_count()}
+			main._home_door_pending = true
+			main.send({})
+			_home_entry_phase = 3
+	elif _home_entry_phase == 3 and not indoors and not main.home_first_person.visible and not main._home_plan_asked:
+		_home_entry_evidence["authoritative_outdoors"] = true
+		_home_entry_evidence["camera_restored"] = int(main.camera_modes.mode) == _home_entry_camera
+		_home_entry_evidence["world_freed"] = main.home_first_person.get_child_count() == 0
+		if _home_entry_evidence.camera_restored and _home_entry_evidence.world_freed and check().is_empty():
+			_home_entry_phase = 5
+			await RenderingServer.frame_post_draw
+			if not check().is_empty():
+				_home_entry_phase = 3
+				return
+			_home_entry_evidence["exterior_readiness"] = []
+			var modes: Array = scenario["home_entry"].get("cameras", [])
+			if not modes.is_empty():
+				main.get_viewport().get_texture().get_image().save_png(out_dir.path_join("exterior_%s.png" % modes[_home_entry_cycles.size()]))
+				_home_entry_cycles.append(_home_entry_evidence.duplicate(true))
+			if _home_entry_cycles.size() < modes.size():
+				var mode: String = modes[_home_entry_cycles.size()]
+				scenario["camera"] = mode
+				scenario["walk"]["top_down"] = mode == "top"
+				_press(CAMERA[mode])
+				_home_entry_frames = 0
+				_home_entry_phase = 0
+			else:
+				_home_entry_phase = 4
+
+
 ## A recorded plan displayed by the existing indoor controller; server entry stays untouched.
 func _show_indoor_hint() -> void:
 	var fixture: Dictionary = scenario["indoor_hint"]
@@ -806,8 +928,77 @@ func _show_indoor_hint() -> void:
 	if not _indoor_hint.enter(plans[int(fixture["plan_index"])]):
 		return
 	_indoor_hint.release_mouse()
+	RenderingServer.viewport_set_measure_render_time(_indoor_hint._viewport.get_viewport_rid(), true)
+	main.map_layer.buildings_3d._world.visible = false  # the fixture covers the exterior, like normal entry
 	_indoor_hint.is_home = false
+	if fixture.has("furniture_kind"):
+		_aim_indoor_furniture(str(fixture["furniture_kind"]))
 	_indoor_draws = 0
+
+
+func _aim_indoor_furniture(kind: String) -> void:
+	_indoor_target = null
+	var plans: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/home_plans.json"))
+	var fixture: Dictionary = scenario["indoor_hint"]
+	fixture["furniture_kind"] = kind
+	var furnishings: Array = _indoor_hint._viewport.find_children("*", "StaticBody3D", true, false).filter(func(node): return node.get_meta("kind", "") == kind)
+	if furnishings.is_empty():
+		return
+	_indoor_target = furnishings[0]
+	var row: Dictionary = plans[int(fixture["plan_index"])]["furniture"].filter(func(item): return item["kind"] == kind)[0]
+	var room: Dictionary = plans[int(fixture["plan_index"])]["rooms"][int(row["room"])]
+	_indoor_hint.player.position = Vector3(room["label_at"][0], 0.01, -room["label_at"][1])
+	_indoor_hint.player.velocity = Vector3.ZERO
+	var collision: BoxShape3D = _indoor_target.get_child(_indoor_target.get_child_count() - 1).shape
+	_indoor_hint.player.camera.look_at(_indoor_target.global_position + Vector3.UP * collision.size.y * 0.5)
+	# Compact bathrooms need a useful eye position farther from a full-height shower.
+	var camera: Camera3D = _indoor_hint.player.camera
+	var polygon := preload("res://home_interior_3d.gd")._points(room["points"])
+	var area := Rect2(polygon[0], Vector2.ZERO)
+	for point in polygon:
+		area = area.expand(point)
+	var positions := [Vector2(room["label_at"][0], room["label_at"][1])]
+	for x in [0.2, 0.5, 0.8]:
+		for y in [0.2, 0.5, 0.8]:
+			positions.append(area.position + area.size * Vector2(x, y))
+	for candidate: Vector2 in positions:
+		if not Geometry2D.is_point_in_polygon(candidate, polygon):
+			continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = _indoor_hint.player.get_child(0).shape
+		query.transform = Transform3D(Basis.IDENTITY, Vector3(candidate.x, _indoor_hint.player.player_height / 2.0 + 0.04, -candidate.y))
+		query.exclude = [_indoor_hint.player.get_rid()]
+		if not _indoor_hint.player.get_world_3d().direct_space_state.intersect_shape(query).is_empty():
+			continue
+		_indoor_hint.player.position = Vector3(candidate.x, 0.01, -candidate.y)
+		camera.look_at(_indoor_target.global_position + Vector3.UP * collision.size.y * 0.5)
+		var fits := true
+		var screen := Rect2(Vector2(8, 8), main.get_viewport().get_visible_rect().size - Vector2(16, 16))
+		for x in [-0.5, 0.5]:
+			for y in [0.0, 1.0]:
+				for z in [-0.5, 0.5]:
+					var point: Vector3 = _indoor_target.global_transform * Vector3(x * collision.size.x, y * collision.size.y, z * collision.size.z)
+					if camera.is_position_behind(point) or not screen.has_point(camera.unproject_position(point)):
+						fits = false
+		if fits:
+			break
+
+
+func _capture_furniture_views() -> void:
+	for kind in scenario["indoor_hint"].get("furniture_kinds", []):
+		_aim_indoor_furniture(str(kind))
+		for frame in 20:
+			await get_tree().physics_frame
+			await RenderingServer.frame_post_draw
+		var missing := _indoor_hint_readiness()
+		missing.append_array(check())
+		_measure_failures.append_array(missing)
+		var record := _indoor_hint_result()
+		if missing.is_empty():
+			var shot := out_dir.path_join("furniture_%s.png" % kind)
+			main.get_viewport().get_texture().get_image().save_png(shot)
+			record["screenshot"] = shot
+		_indoor_furniture_views.append(record)
 
 
 func _indoor_hint_readiness() -> Array:
@@ -827,10 +1018,12 @@ func _indoor_hint_readiness() -> Array:
 		missing.append("no loaded nonempty interior geometry")
 	if not view.player.is_on_floor() or absf(view.player.position.y) > 0.03:
 		missing.append("indoor player not settled on its floor")
-	if not view.at_exit() or view.is_home or view.player.controls_enabled:
+	if not scenario["indoor_hint"].has("furniture_kind") and (not view.at_exit() or view.is_home or view.player.controls_enabled):
 		missing.append("indoor longest hint state not active")
 	var expected: String = view.T.text("home_first_person_hint", view.language)
-	for key in ["house_leave_prompt", "home_choose_hint", "home_mouse_resume"]:
+	if view.at_exit():
+		expected += " · " + view.T.text("house_leave_prompt", view.language)
+	for key in ["home_choose_hint", "home_mouse_resume"]:
 		expected += " · " + view.T.text(key, view.language)
 	var hint: Label = view._hint
 	if hint.text != expected or not hint.is_visible_in_tree():
@@ -840,8 +1033,26 @@ func _indoor_hint_readiness() -> Array:
 		missing.append("indoor hint exceeds viewport margins")
 	if hint.get_visible_line_count() != hint.get_line_count() or hint.size.y + 0.1 < hint.get_minimum_size().y:
 		missing.append("indoor hint lines clipped")
-	if _indoor_draws < 3:
-		missing.append("indoor draws not completed")
+	if scenario["indoor_hint"].has("furniture_kind"):
+		if not is_instance_valid(_indoor_target):
+			missing.append("requested furniture kind absent")
+		else:
+			var box: BoxShape3D = _indoor_target.get_child(_indoor_target.get_child_count() - 1).shape
+			var camera: Camera3D = view.player.camera
+			var screen := Rect2(Vector2(8, 8), requested - Vector2(16, 16))
+			var pixels := Rect2()
+			for x in [-0.5, 0.5]:
+				for y in [0.0, 1.0]:
+					for z in [-0.5, 0.5]:
+						var point: Vector3 = _indoor_target.global_transform * Vector3(x * box.size.x, y * box.size.y, z * box.size.z)
+						if camera.is_position_behind(point) or not screen.has_point(camera.unproject_position(point)):
+							missing.append("furniture outside useful eye view")
+						var pixel: Vector2 = camera.unproject_position(point)
+						pixels = pixels.expand(pixel) if pixels.size != Vector2.ZERO else Rect2(pixel, Vector2(0.001, 0.001))
+			if pixels.size.x < 30 or pixels.size.y < 30:
+				missing.append("furniture projects below useful size")
+	if _indoor_draws < (50 if scenario["indoor_hint"].get("resize_cycle", false) else 3):
+		missing.append("indoor draws/resize/pause cycle not completed")
 	return missing
 
 
@@ -853,7 +1064,11 @@ func _indoor_hint_result() -> Dictionary:
 		"visible_lines": view._hint.get_visible_line_count(),
 		"hint_rect": [rect.position.x, rect.position.y, rect.size.x, rect.size.y],
 		"on_floor": view.player.is_on_floor(), "camera": "HomeFirstPerson/HomePlayer3D",
+		"build_ms": view.build_ms,
+		"render_gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view._viewport.get_viewport_rid()),
+		"render_cpu_ms": RenderingServer.viewport_get_measured_render_time_cpu(view._viewport.get_viewport_rid()),
 		"camera_position": [view.player.camera.global_position.x, view.player.camera.global_position.y, view.player.camera.global_position.z],
+		"furniture_kind": scenario["indoor_hint"].get("furniture_kind", ""), "source": _indoor_target.get_meta("source", "procedural") if is_instance_valid(_indoor_target) else "",
 		"completed_draw_frames": _indoor_draws, "verification_user_data_dir": OS.get_user_data_dir(), "readiness": _indoor_hint_readiness()}
 
 
@@ -2839,6 +3054,9 @@ var _counts := {}
 
 
 func _finish() -> void:
+	set_process(false)
+	if scenario.get("indoor_hint", {}).has("furniture_kinds"):
+		await _capture_furniture_views()
 	if scenario.get("snow_visibility", false): _snow_snapshots.append(_snow_result())
 	if scenario.has("indoor_hint"):
 		_indoor_snapshot = _indoor_hint_result()
@@ -2989,6 +3207,7 @@ func _write(result: Dictionary) -> void:
 	result.merge({"scenario": scenario.get("id", ""), "commit": scenario.get("commit", ""),
 		"timestamp": Time.get_datetime_string_from_system(true) + "Z",
 		"renderer": "%s on %s" % [RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name()],
+		"driver": RenderingServer.get_current_rendering_driver_name(), "platform": OS.get_name(),
 		"resolution": [main.get_viewport().get_visible_rect().size.x, main.get_viewport().get_visible_rect().size.y],
 		"game_time": [state.get("calendar", {}).get("date", "") if typeof(state.get("calendar")) == TYPE_DICTIONARY else "", state.get("game_time_seconds", null)],
 		"weather": state.get("weather", {}).duplicate(), "vehicle": {"x": player.get("x"), "y": player.get("y"), "heading": player.get("heading")},
@@ -2999,8 +3218,12 @@ func _write(result: Dictionary) -> void:
 			"holds": state.get("calendar", {}).get("lake_ice_holds") if typeof(state.get("calendar")) == TYPE_DICTIONARY else null}})
 	if scenario.get("isolated_settings", false):
 		result["verification_user_data_dir"] = OS.get_user_data_dir()
+	if scenario.has("home_entry"):
+		result["home_entry"] = _home_entry_evidence
+		result["home_entry_cycles"] = _home_entry_cycles
 	if scenario.has("indoor_hint"):
 		result["indoor_hint"] = _indoor_snapshot
+		result["indoor_furniture_views"] = _indoor_furniture_views
 	if scenario.has("hud_fixture"):
 		result["hud"] = _hud_snapshot
 	result["weather"].erase("plowed_paths")
@@ -3132,7 +3355,7 @@ func _check_bus_stop_control(camera: Camera3D, screen: Vector2, hud: Array, miss
 				for i in expected.deck.size():
 					var point: Vector3 = mesh.global_transform*expected.deck[i]
 					if not camera.is_position_in_frustum(point): missing.append("bench outside view"); break
-					var pixel := camera.unproject_position(point)
+					var pixel: Vector2 = camera.unproject_position(point)
 					rect = Rect2(pixel,Vector2.ZERO) if i == 0 else rect.expand(pixel)
 				if rect.size.x < 50 or rect.size.y < 15 or not Rect2(Vector2.ZERO,screen).encloses(rect): missing.append("bench control too small or offscreen")
 				for panel: Rect2 in hud:
@@ -3250,7 +3473,7 @@ func _check_prop_glb(kind: String, camera: Camera3D, screen: Vector2, hud: Array
 			for corner in 8:
 				var point: Vector3 = frame.global_transform*cached.bounds.get_endpoint(corner)
 				if not camera.is_position_in_frustum(point): missing.append(kind+" outside frustum");break
-				var pixel := camera.unproject_position(point)
+				var pixel: Vector2 = camera.unproject_position(point)
 				rect = Rect2(pixel,Vector2.ZERO) if first else rect.expand(pixel);first=false
 			if rect.size.x < 100 or rect.size.y < 80 or not Rect2(Vector2.ZERO,screen).encloses(rect): missing.append(kind+" too small or offscreen")
 			for panel: Rect2 in hud:

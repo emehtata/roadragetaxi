@@ -1,0 +1,20 @@
+{
+  "model": "Sofa",
+  "kit": "Cozy Home Kit",
+  "source": "Grab3D",
+  "license": "CC0-1.0",
+  "source_url": "https://grab3d.com/models/furniture/sofa/",
+  "kit_url": "https://grab3d.com/kits/cozy-home/",
+  "download_url": "https://grab3d.com/dl/sofa/sofa.glb",
+  "retrieved": "2026-12-01",
+  "download_filename": "sofa.glb",
+  "sha256": "31568af118babd0e88c0a68bcd4e861276e91cbfaec5ac9809960ae0d37566ea",
+  "triangles": 19144,
+  "mesh_count": 1,
+  "material_names": [
+    "sofa_body_pbr"
+  ],
+  "source_dimensions_m_xyz": "2.020 x 0.900 x 0.894",
+  "source_manifest": "manifest.json",
+  "license_text": "LICENSE.txt"
+}

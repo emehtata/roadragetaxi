@@ -1,0 +1,47 @@
+{
+ "slug": "sofa",
+ "triangles": 19144,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "sofa.glb",
+   "bytes": 957748
+  },
+  "blend": {
+   "name": "sofa.blend",
+   "bytes": 1011559
+  },
+  "fbx": {
+   "name": "sofa.fbx",
+   "bytes": 1848972
+  },
+  "obj": {
+   "name": "sofa-obj.zip",
+   "bytes": 962844
+  },
+  "usdz": {
+   "name": "sofa.usdz",
+   "bytes": 1694633
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "2.020 x 0.900 x 0.894",
+  "triangles": 19144,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-09-26",
+  "set": "Cozy Home Kit",
+  "real_size": "3-seater sofa, 2.00 x 0.90 x 0.84 m, seat height 0.44 m",
+  "notes": "seat, back and throw cushions modeled individually; exported as one baked mesh"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

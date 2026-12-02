@@ -1,0 +1,47 @@
+{
+ "slug": "bed",
+ "triangles": 19420,
+ "texture_px": 2048,
+ "triangles_light": null,
+ "texture_px_light": null,
+ "files": {
+  "glb": {
+   "name": "bed.glb",
+   "bytes": 1085004
+  },
+  "blend": {
+   "name": "bed.blend",
+   "bytes": 1133467
+  },
+  "fbx": {
+   "name": "bed.fbx",
+   "bytes": 2041276
+  },
+  "obj": {
+   "name": "bed-obj.zip",
+   "bytes": 1062477
+  },
+  "usdz": {
+   "name": "bed.usdz",
+   "bytes": 1863533
+  }
+ },
+ "extras": {
+  "license": "CC0-1.0",
+  "source": "grab3d.com",
+  "dimensions_m": "1.803 x 2.145 x 1.120",
+  "triangles": 19420,
+  "textures": "PBR 2048px: base color, roughness, metallic, normal (baked)",
+  "generator": "Created by grab3d",
+  "created": "2026-09-26",
+  "set": "Cozy Home Kit",
+  "real_size": "double bed, mattress 1.60 x 2.00 m, overall 1.80 x 2.15 x 1.12 m incl. draped duvet, mattress top 0.56 m",
+  "notes": "honey wood frame with upholstered headboard, duvet drapes over sides and foot end with a turned-down top, 2 bed pillows and 1 throw pillow; single baked mesh"
+ },
+ "origin": {
+  "method": "procedural",
+  "detail": "Built procedurally with Blender scripts. The scripts were written with the help of an AI coding assistant. No generative AI model produced the geometry or textures directly.",
+  "ai_content": false,
+  "ai_assisted_code": true
+ }
+}

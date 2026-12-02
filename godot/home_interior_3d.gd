@@ -54,6 +54,17 @@ func load_plan(plan: Dictionary) -> bool:
 	collision.shape = mesh.create_trimesh_shape()
 	body.add_child(collision)
 	add_child(body)
+	var furniture := Node3D.new()
+	furniture.name = "Furniture"
+	add_child(furniture)
+	for item in plan.get("furniture", []):
+		var room: Dictionary = plan["rooms"][int(item.get("room", 0))]
+		var room_centre := Vector2(room["label_at"][0], room["label_at"][1])
+		var furnishing := preload("res://home_furniture_3d.gd").make(item, room_centre)
+		if furnishing == null:
+			clear()
+			return false
+		furniture.add_child(furnishing)
 	return true
 
 

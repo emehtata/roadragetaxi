@@ -19,8 +19,9 @@ Classes: migrated (to be moved to the shared 3D world), 3D (already 3D), UI (scr
 | `weather_layer.gd`, `holiday_layer.gd`, `map_layer.gd` knocked posts | ripples, splashes, mud, yard decorations, ghosts, christmas lights, flags, bonfires, fireworks, knocked posts: `world_fx_3d.gd` batches in the shared world (depth tested; precipitation was already `precipitation_3d.gd`) | migrated (phase 4 done) | 4 `world_markers.gd` |
 | `labels.gd`, `nav_overlay.gd`, `door_marks.gd` | screen-space world markers projected by `Buildings3D.project_marker` (Camera3D), picking in `entity_layer.entity_at` | migrated (phase 4 done) | 4 `world_markers.gd`; policy: `world-markers.md` |
 | `route_3d.gd` | route ribbon, shown in every camera (not on-foot eye) | 3D | 4 |
-| `home_walk.gd`, `home_interior.gd` | 2D floor-plan interior | migrated (removed) | 5 `home_first_person.gd` |
-| `home_first_person.gd` | 3D interior in `SubViewport` | 3D | 5 |
+| `home_walk.gd` | walkable 2D floor-plan gameplay | removed (phase 5); `home_plan.gd` retains geometry validation only | 5 `home_first_person.gd` |
+| `home_interior.gd` | selected-home floor-plan viewer in pause menu | UI (read-only, no gameplay/controller) | stays `home_interior.gd` tests |
+| `home_first_person.gd`, `home_interior_3d.gd`, `home_furniture_3d.gd` | supported 3D interior in isolated physics/render viewport; always selected, safely rejected if no spawn | 3D | 5 interior/settings/lifecycle checks |
 | `instruments.gd`, `taxi_meter.gd`, `map_browser.gd` | HUD / menu drawing | UI | stays |
 
 Render flags to retire: `graphics.buildings_3d`, `--outdoor-2d`, `--buildings 2d`, `run-2d`.

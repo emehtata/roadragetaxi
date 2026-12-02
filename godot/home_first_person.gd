@@ -3,12 +3,13 @@ extends CanvasLayer
 
 const Interior := preload("res://home_interior_3d.gd")
 const Player := preload("res://home_player_3d.gd")
-const Walk := preload("res://home_walk.gd")
+const Walk := preload("res://home_plan.gd")
 const T := preload("res://i18n.gd")
 const MAX_LOOK_SPEED := TAU * 2.0
 var language := "en"
 var is_home := false
 var mouse_sensitivity := 0.002
+var build_ms := 0.0
 var player: CharacterBody3D
 var _container: SubViewportContainer
 var _viewport: SubViewport
@@ -28,9 +29,13 @@ func _ready() -> void:
 
 
 func enter(plan: Dictionary) -> bool:
+	var started := Time.get_ticks_usec()
+	build_ms = 0.0
 	leave()
 	var door := Walk.front_door(plan)
 	if door.is_empty():
+		return false
+	if not preload("res://home_furniture_3d.gd").sources_ready():
 		return false
 	var spawn := spawn_position(plan, Player.DEFAULT_RADIUS)
 	if spawn == Vector2.INF:
@@ -104,6 +109,7 @@ func enter(plan: Dictionary) -> bool:
 	_container.add_child(_hint)
 	visible = true
 	capture_mouse()
+	build_ms = float(Time.get_ticks_usec() - started) / 1000.0
 	return true
 
 
@@ -243,6 +249,13 @@ static func spawn_position(plan: Dictionary, radius: float) -> Vector2:
 				var a := Vector2(line[i][0], line[i][1])
 				var b := Vector2(line[i + 1][0], line[i + 1][1])
 				if Geometry2D.get_closest_point_to_segment(candidate, a, b).distance_to(candidate) < reach:
+					clear = false
+		for item in plan.get("furniture", []):
+			var polygon := Interior._points(item["points"])
+			if Geometry2D.is_point_in_polygon(candidate, polygon):
+				clear = false
+			for i in polygon.size():
+				if Geometry2D.get_closest_point_to_segment(candidate, polygon[i], polygon[(i + 1) % polygon.size()]).distance_to(candidate) < radius + 0.02:
 					clear = false
 		if clear:
 			return candidate
