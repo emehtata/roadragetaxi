@@ -301,6 +301,7 @@ class ChunkIndex:
             if spot.kind == "firepit":
                 self._add("bonfires", ((spot.x, spot.y),), [round(spot.x, 1), round(spot.y, 1)])
         static_world.inherit_part_colours(world.buildings)
+        static_world.drop_outlines_with_parts(world.buildings)
         for building in world.buildings:
             if len(building.points_m) < 3:
                 continue
@@ -311,12 +312,14 @@ class ChunkIndex:
                 chunk["canopy_heights"].append(static_world.building_style(building)[2])
                 continue
             style = static_world.building_style(building)
-            chunk["buildings"].append(_line(building.points_m))  # buildings and their styles in step
-            chunk["building_styles"].append(style)
+            drawn = not getattr(building, "has_parts", False)  # an outline holding parts: no 3D row, its parts are the volume
+            if drawn:
+                chunk["buildings"].append(_line(building.points_m))  # buildings and their styles in step
+                chunk["building_styles"].append(style)
             hours = retail_hours(building)
             if hours and style[6] in (2, 4):
                 latitude, longitude = meters_to_latlon(*static_world.building_owner(building))
-                chunk["shop_hours"].append([len(chunk["buildings"]) - 1, hours, round(latitude, 5), round(longitude, 5)])
+                chunk["shop_hours"].append([len(chunk["buildings"]) - 1 if drawn else -1, hours, round(latitude, 5), round(longitude, 5)])
             pole = flagpole_spot(building, world, style[6] if len(style) > 6 else 0)
             if pole is not None:
                 self._add("flagpoles", [pole], pole)

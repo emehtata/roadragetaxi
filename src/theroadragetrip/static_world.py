@@ -236,6 +236,28 @@ def inherit_part_colours(buildings) -> int:
     return count
 
 
+def drop_outlines_with_parts(buildings) -> int:
+    """OSM Simple 3D Buildings: an outline holding building:part centroids is
+    not drawn, its parts are (outline and part walls were coplanar and
+    z-fought). Flags `has_parts`; collision and the 2D map keep the outline.
+    Returns how many. Run after inherit_part_colours."""
+    from .geo import point_in_polygon
+
+    outlines = [b for b in buildings if len(b.points_m) >= 3 and getattr(b, "building_type", None) is not None]
+    count = 0
+    for part in buildings:
+        if getattr(part, "building_type", None) is not None or len(part.points_m) < 3:
+            continue
+        cx, cy = building_owner(part)
+        for outline in outlines:
+            minx, miny, maxx, maxy = outline.bbox
+            if minx <= cx <= maxx and miny <= cy <= maxy and point_in_polygon(cx, cy, outline.points_m):
+                count += not getattr(outline, "has_parts", False)
+                outline.has_parts = True
+                break
+    return count
+
+
 def building_owner(building):
     """The one point a building is owned by (godot-17): its centre - a 2.5D
     volume drawn twice, by two chunks, would cover its neighbours."""

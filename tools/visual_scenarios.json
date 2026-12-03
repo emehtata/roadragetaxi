@@ -3100,7 +3100,7 @@
         "buildings_in_view": 4
       },
       "measure_s": 5,
-      "second_shot_s": 0.5,
+      "second_shot_s": 0.5, "second_shot_orbit_deg": 12,
       "server_args": [
         "--no-auto-fetch"
       ],
@@ -3136,7 +3136,7 @@
         "buildings_in_view": 3
       },
       "measure_s": 5,
-      "second_shot_s": 0.5,
+      "second_shot_s": 0.5, "second_shot_orbit_deg": 12,
       "audit_live_weather": true
     },
     {
@@ -3233,7 +3233,7 @@
         "buildings_in_view": 3
       },
       "measure_s": 5,
-      "second_shot_s": 0.5,
+      "second_shot_s": 0.5, "second_shot_orbit_deg": 12,
       "audit_live_weather": true
     },
     {
@@ -8964,6 +8964,7 @@
     {"id": "oulu_haukiputaantie_bridge", "extends": "terrain_oulu_curve", "description": "Haukiputaantie bridge deck joined to the road at both ends (no floating slab or wedge)", "why": "docs/specs/bridge-deck-cliff-no-ends.md: the deck ramps from the road; pose from screenshot_1796320522048999936 (real Oulu map data).", "pose": [426532.2, 7215700.0, 2.611], "camera": "third", "start_time": "2026-08-03T14:05", "sun_altitude_deg": [10, 90]},
     {"id": "oulu_haukiputaantie_bridge_far", "extends": "oulu_haukiputaantie_bridge", "description": "The same Haukiputaantie bridge from the far (west) road: the deck ramps down to the road here too", "why": "docs/specs/bridge-deck-cliff-no-ends.md: the far-end join of way 22445887 (node 205195743), looking along the road onto the bridge.", "pose": [426388.6, 7215784.0, -0.507]},
     {"id": "oulu_haukiputaantie_bridge_east", "extends": "oulu_haukiputaantie_bridge", "description": "East join of Haukiputaantie bridge way 22445887 (node 7600914497), 18 m before it on the road: the deck ramps from the road", "why": "docs/specs/bridge-deck-cliff-no-ends.md criterion 3: the east end sat in the next chunk and had no ramp (slab); shown from the road side.", "pose": [426517.0, 7215711.5, 2.611]},
-    {"id": "oulu_haukiputaantie_bridge_east_top", "extends": "oulu_haukiputaantie_bridge", "description": "East join of Haukiputaantie bridge from overhead, zoomed out over the 70 m deck", "why": "docs/specs/bridge-deck-cliff-no-ends.md criterion 3: overhead view of the east join (node 7600914497).", "camera": "top", "pose": [426517.0, 7215711.5, 2.611], "zoom": 0.45}
+    {"id": "oulu_haukiputaantie_bridge_east_top", "extends": "oulu_haukiputaantie_bridge", "description": "East join of Haukiputaantie bridge from overhead, zoomed out over the 70 m deck", "why": "docs/specs/bridge-deck-cliff-no-ends.md criterion 3: overhead view of the east join (node 7600914497).", "camera": "top", "pose": [426517.0, 7215711.5, 2.611], "zoom": 0.45},
+    {"id": "oulu_tall_residential_parts", "extends": "oulu_pier", "description": "Tall Oulu apartment block whose outline holds two building:part volumes (16 m and 30 m): lower storeys must not flicker", "why": "docs/specs/building-part-zfight.md: the cached Oulu map has an apartments outline with two building:part volumes sharing its walls; the outline is no longer drawn, so one wall colour per part.", "pose": [427453.0, 7215462.0, 0.59], "second_shot_s": 0.5, "second_shot_orbit_deg": 12, "start_time": "2026-06-20T15:39", "sun_altitude_deg": [20, 90], "engine_args": ["--rendering-method", "forward_plus", "--rendering-driver", "vulkan"], "requires": {"buildings_in_view": 3}}
   ]
 }

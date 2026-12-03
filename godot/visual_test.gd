@@ -3091,7 +3091,9 @@ func _finish() -> void:
 	set_process(false)  # awaits below: finish once
 	var path := out_dir.path_join("screenshot.png")
 	main.get_viewport().get_texture().get_image().save_png(path)
-	if scenario.has("second_shot_s"):  # motion check: the same view a moment later
+	if scenario.has("second_shot_s"):  # motion check: the view a moment later, orbited by "second_shot_orbit_deg" (z-fighting is stable in a fixed view)
+		if scenario.has("second_shot_orbit_deg"):
+			main.camera_modes.look(Vector2(-deg_to_rad(float(scenario["second_shot_orbit_deg"])), 0.0), 1.0)
 		await main.get_tree().create_timer(float(scenario["second_shot_s"])).timeout
 		var second_missing := check()
 		_measure_failures.append_array(second_missing)
