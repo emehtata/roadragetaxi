@@ -98,7 +98,7 @@ The relevant integration points are:
 | --- | --- | --- |
 | [Makefile](../Makefile) | Pins 4.7.2 for standard runs; `run-rtx` selects `WINDOWS_RTX_GODOT` | Keep the experimental engine explicit and record the selected build. |
 | [tools/run-windows.ps1](../tools/run-windows.ps1) | Accepts `-Godot`, `-ExperimentalRtx`, and `-RtxQuality`; chooses Windows Python and prepares osmium | Pass Vulkan/Forward+ before `--` and RTX game flags after it. |
-| [godot/project.godot](../godot/project.godot) | Uses `gl_compatibility` | Override renderer and driver at process launch. |
+| [godot/project.godot](../godot/project.godot) | Uses `forward_plus`; Vulkan driver on Windows | Override renderer and driver at process launch. |
 | [godot/startup.gd](../godot/startup.gd) | Owns menus and saved launch preferences | Later expose a restart-based experiment choice if the command-line trial succeeds. |
 | [godot/graphics_settings.gd](../godot/graphics_settings.gd) | Reads eight boolean graphics preferences | Keep engine selection distinct from live effect toggles; add validated RTX view options only when needed. |
 | [godot/home_first_person.gd](../godot/home_first_person.gd) | Creates an isolated SubViewport, WorldEnvironment and directional light | Applies the same guarded RTX configuration to its own view during the trial. |

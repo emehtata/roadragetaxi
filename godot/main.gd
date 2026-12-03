@@ -213,7 +213,7 @@ func _ready() -> void:
 	moon_grey.environment.background_mode = Environment.BG_CANVAS
 	moon_grey.environment.adjustment_enabled = false
 	add_child(moon_grey)
-	weather.setup($Sky, map_layer)
+	weather.setup(map_layer)
 	add_child(holidays)
 	holidays.setup(map_layer)
 	holidays.audio = audio
@@ -343,8 +343,6 @@ func _apply_graphics() -> void:
 	weather.ripples_enabled = graphics.get("water_ripples", true)
 	weather.splashes_enabled = graphics.get("splashes", true)
 	entities.smoke_enabled = graphics.get("vehicle_smoke", true)
-	if not graphics.get("precipitation", true):
-		weather.precipitation.hide()
 	entities.queue_redraw()
 	if not graphics.get("lightning_flashes", true):
 		flash.hide()
@@ -1171,7 +1169,6 @@ func _present(state: Dictionary) -> void:
 		var surface := int(state.get("player", {}).get("map_level", 0)) == 0
 		map_layer.buildings_3d.precip_kind = falling if surface and weather.precipitation_enabled else ""
 		map_layer.buildings_3d.precip_intensity = 1.0 if state.get("weather") is Dictionary and state["weather"].get("is_thunderstorm", false) else 0.7
-	weather.precipitation_3d = map_layer.buildings_3d != null
 	for material in Buildings3DScript.road_materials():
 		material.set_shader_parameter("wind", water_wind)
 	var moon_altitude := Daylight.moon_value(state, "moon_altitude_deg", -90.0)
@@ -1853,7 +1850,7 @@ func _apply_bench_hide() -> void:
 	for name in _bench_hide:
 		match name:
 			"labels": labels.visible = false
-			"precipitation": weather.precipitation.visible = false  # godot-final-06 attribution
+			"precipitation": weather.precipitation_enabled = false  # godot-final-06 attribution
 			"ripples": weather.ripples_enabled = false
 			"buildings":
 				for node in map_layer.buildings_3d._world.get_children():

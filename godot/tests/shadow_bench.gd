@@ -30,11 +30,10 @@ func _initialize() -> void:
 	root.add_child(map)
 	await process_frame
 	map.add_chunk({"chunk_id": "0_0", "bounds": [0, 0, SIDE * 14, SIDE * 14], "buildings": buildings, "building_styles": styles})
-	var camera := Camera2D.new()
+	var camera := preload("res://world_camera.gd").new()
 	camera.position = MapMath.point(Vector2.ZERO, SIDE * 7.0, SIDE * 7.0)
 	camera.zoom = Vector2(5.0, 5.0)
-	root.add_child(camera)
-	camera.make_current()
+	preload("res://buildings_3d.gd").world_camera = camera
 	map.set_building_view(camera.position)
 	map.set_px_per_m(5.0)
 	var result := {"off_ms": [], "on_ms": []}

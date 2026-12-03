@@ -1,8 +1,8 @@
 ## Rendered regression: MapChunk.Strokes (one triangle array) against
-## draw_colored_polygon / draw_polyline / draw_multiline, and EntityLayer._circle
-## against draw_circle, line by line: the same pixels, give or take
+## draw_colored_polygon / draw_polyline / draw_multiline,
+## line by line: the same pixels, give or take
 ## 1/255 of colour rounding. Needs a rendering display:
-##   godot --path godot --display-driver x11 --rendering-driver opengl3 --script res://tests/road_strokes.gd
+##   godot --path godot --display-driver x11 --rendering-driver vulkan --script res://tests/road_strokes.gd
 extends SceneTree
 
 const Entities := preload("res://entity_layer.gd")

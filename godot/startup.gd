@@ -130,7 +130,7 @@ func _ready() -> void:
 
 func _build_shell() -> void:
 	# Own canvas layers: as plain children of this Control the game's
-	# Camera2D moved them with the world (a backdrop/logo from mid-screen).
+	# world camera state moved them with the world (a backdrop/logo from mid-screen).
 	_back = CanvasLayer.new()
 	var back := _back
 	back.layer = -1  # behind the game's world

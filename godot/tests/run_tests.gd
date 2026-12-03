@@ -1313,16 +1313,15 @@ func test_graphics_settings() -> void:
 	var weather = main.weather
 	var state := {"weather": {"weather_type": "rain", "wetness": 1.0}, "player": {"speed": 20.0}, "on_foot": false}
 	var original: Dictionary = state.duplicate(true)
-	var positions: PackedFloat32Array = weather.particles.duplicate()
 	weather.spawn_splash(Vector2.ZERO, 1.0)
 	weather.update(0.1, state, Vector2.ZERO, false)
-	check(not weather.precipitation.visible and not weather.ripples_active and not weather.splashes_active, "graphics: disabled weather visuals stay hidden")
-	check(weather.particles == positions and weather.splashes.is_empty(), "graphics: disabled particles and splashes stop work")
+	check(not weather.ripples_active and not weather.splashes_active, "graphics: disabled weather visuals stay hidden")
+	check(weather.splashes.is_empty(), "graphics: disabled splashes stop work")
 	check(state == original, "graphics: weather/driving state is untouched")
 	main.set_graphics(Graphics.DEFAULTS)
 	check(main.map_layer.buildings_3d._world is Node3D, "graphics: live settings preserve the supported 3D world")
 	weather.update(0.1, state, Vector2.ZERO, false)
-	check(weather.precipitation.visible and weather.ripples_active and weather.particles != positions, "graphics: weather effects resume live")
+	check(weather.precipitation_enabled and weather.ripples_active, "graphics: weather effects resume live")
 	check(main.entities.smoke_enabled and main.map_layer.shadows_enabled, "graphics: independent effects and shadows resume")
 	main.free()
 	main = load("res://main.tscn").instantiate()
@@ -2624,53 +2623,24 @@ func test_speech_and_stations() -> void:
 func test_weather_presentation() -> void:
 	var W := preload("res://weather_layer.gd")
 	var wx: Node = W.new()
-	check(wx.particles.size() == 220 * 3, "a fixed pool of 220 particles")
 	check(W.falling({"weather": {"weather_type": "clear"}}) == "" and W.falling({}) == "" and W.falling({"weather": "rain"}) == "", "clear, missing or malformed: nothing falls")
 	check(W.falling({"weather": {"weather_type": "rain"}}) == "rain" and W.falling({"weather": {"weather_type": "slush"}}) == "slush" and W.falling({"weather": {"weather_type": "snow"}}) == "snow", "rain, slush, snow")
-	for kind in ["rain", "slush", "snow"]:
-		wx.kind = kind
-		var before := Vector2(wx.particles[0], wx.particles[1])
-		var factor: float = wx.particles[2]
-		wx.advance_particles(0.01)
-		var motion: Vector2 = W.MOTION[kind]
-		var moved := Vector2(wx.particles[0], wx.particles[1]) - before
-		check(moved.is_equal_approx(Vector2(0.05 * motion.y, 0.9 * motion.x) * factor * 0.01), "%s: fall and drift in real seconds" % kind)
-	wx.kind = "snow"
-	for i in 2000:  # long runs and weather changes: the pool never grows, everything stays on screen
-		wx.advance_particles(0.05)
-		if i == 1000:
-			wx.kind = "rain"
-	var inside := true
-	for i in 220:
-		inside = inside and wx.particles[i * 3] >= 0.0 and wx.particles[i * 3] <= 1.0 and wx.particles[i * 3 + 1] >= 0.0 and wx.particles[i * 3 + 1] <= 1.0
-	check(wx.particles.size() == 660 and inside, "recycled in place, in screen fractions")
-	wx.kind = ""
-	var frozen: PackedFloat32Array = wx.particles.duplicate()
-	wx.advance_particles(1.0)
-	check(wx.particles == frozen, "clear: no particle work")
 	wx.free()
 
-	# The canvas items: one batched draw per primitive, none while clear or underground.
-	var sky := CanvasLayer.new()
-	var world := Node2D.new()
-	world.set_script(null)
-	root.add_child(sky)
-	root.add_child(world)
+	# The 3D batches: no ripples while clear or underground, and no 2D world node is allocated.
 	var map := MapLayer.new()
 	root.add_child(map)
 	var live: Node = W.new()
 	root.add_child(live)
-	live.setup(sky, map)
-	live.precipitation.size = Vector2(1280, 720)
+	live.setup(map)
 	var rainy := {"weather": {"weather_type": "rain", "wetness": 0.9}, "player": {"speed": 0.0}, "on_foot": false}
 	live.update(0.016, rainy, Vector2.ZERO, false)
-	check(live.precipitation.visible and live.ripples_active, "rain: precipitation and ripples on")
+	check(live.ripples_active, "rain: ripples on")
 	live.update(0.016, rainy, Vector2.ZERO, true)
-	check(not live.precipitation.visible and not live.ripples_active, "underground: no rain, no ripples")
+	check(not live.ripples_active, "underground: no rain, no ripples")
 	live.update(0.016, {"weather": {"weather_type": "clear", "wetness": 0.9}, "player": {}, "on_foot": false}, Vector2.ZERO, false)
-	check(not live.precipitation.visible and not live.ripples_active, "wet but clear: puddles stay, no ripples, no particles")
-	check(sky.get_child_count() == 1 and map.get_children().all(func(node): return not node is Node2D or node == map.buildings_3d),
-		"only the screen precipitation item is allocated; world weather refreshes 3D batches directly")
+	check(not live.ripples_active, "wet but clear: puddles stay, no ripples")
+	check(map.get_children().all(func(node): return not node is Node2D or node == map.buildings_3d), "world weather refreshes 3D batches directly")
 
 	# Ripples: deterministic phases, the 2.4 s cycle and 1 s ring.
 	var roads := [{"points": [[0.0, 0.0], [30.0, 0.0]], "drivable": true, "half_width_m": 4.0}]
@@ -2756,8 +2726,6 @@ func test_weather_presentation() -> void:
 
 	live.free()
 	map.free()
-	sky.free()
-	world.free()
 	fake.free()
 	faraway.free()
 

@@ -28,8 +28,7 @@ Inspect at least:
 
 Current implementation observations to verify against the actual working branch:
 
-- `main.gd` follows the player using a `Camera2D`.
-- `buildings_3d.gd` owns a `Camera3D` inside a `SubViewport`. It currently supports a top-down perspective and the driver-eye view.
+- `buildings_3d.gd` owns the single 3D world and its `Camera3D`; `main.gd` and `camera_modes.gd` drive it (chase, top-down, driver-eye, on-foot).
 - The driver-eye view is activated with `I`.
 - `entity_layer.gd` draws the navigation route as a 2D `draw_polyline()` using the server's `navigation.points`.
 - `map_layer.gd` provides terrain and bridge-deck height information through `deck_height()`.

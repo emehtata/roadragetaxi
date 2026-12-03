@@ -62,10 +62,9 @@ func _initialize() -> void:
 		for p in footprint:
 			outline.add_point(MapMath.point(Vector2.ZERO, p[0], p[1]))
 		root.add_child(outline)
-	var camera := Camera2D.new()
+	var camera := preload("res://world_camera.gd").new()
 	camera.position = MapMath.point(Vector2.ZERO, 75, 55)
-	root.add_child(camera)
-	camera.make_current()
+	preload("res://buildings_3d.gd").world_camera = camera
 	map.set_building_view(camera.position)
 	for zoom: float in [4.0, 7.0, 12.0]:
 		camera.zoom = Vector2(zoom, zoom)

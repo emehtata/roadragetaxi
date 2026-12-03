@@ -1008,28 +1008,6 @@ func _vomit_puddle(at: Vector2, world_position: Vector2) -> void:
 			var local := Vector2(bit.x, bit.y).rotated(angle)
 			_marks.disc(ground + Vector3(local.x, 0.01, local.y), bit.z, Color8(151, 143, 79) if i % 2 == 0 else Color8(78, 88, 43), 8)
 		return
-## draw_circle's 64-segment disc as one shared mesh: draw_circle rebuilds the
-## polygon and its vertex buffer every call (~8 us each in the Compatibility
-## renderer, rrt-019.1); a mesh command is moved and tinted instead.
-static var _disc: ArrayMesh = null
-
-
-static func _circle(canvas: CanvasItem, at: Vector2, radius: float, color: Color) -> void:
-	if _disc == null:
-		var points := PackedVector2Array([Vector2.ZERO])
-		var indices := PackedInt32Array()
-		for i in 65:
-			points.append(Vector2(cos(i * TAU / 64.0), sin(i * TAU / 64.0)))
-		for i in 64:
-			indices.append_array([0, i + 1, i + 2])
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = points
-		arrays[Mesh.ARRAY_INDEX] = indices
-		_disc = ArrayMesh.new()
-		_disc.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	canvas.draw_mesh(_disc, null, Transform2D(0.0, Vector2(radius, radius), 0.0, at), color)
-
 
 const SANTA_HAT := [Vector2(0, -0.4), Vector2(0, 0.4), Vector2(-0.65, 0.3)]
 const ELF_HAT := [Vector2(0, -0.38), Vector2(0, 0.38), Vector2(-1.05, 0.42)]  # a tonttu's: longer, its tip drooping

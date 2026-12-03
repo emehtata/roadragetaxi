@@ -1,4 +1,4 @@
-## Rendered regression: godot --path godot --rendering-method gl_compatibility --script res://tests/nav_clear.gd
+## Rendered regression: godot --path godot --rendering-method forward_plus --script res://tests/nav_clear.gd
 extends SceneTree
 
 const Overlay := preload("res://nav_overlay.gd")

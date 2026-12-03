@@ -725,9 +725,9 @@
       "why": "Oulu: the start --bbox is the motorway_through_traffic 0.6 km box (start_box_center); the cold-start tile window merges the tiles around it through map sync, which adds roadworks there. The pose is the midpoint of one of them from a run's server.log (a full-road work about 1 km west of the box). Readiness needs a roadworks entry in the view outside the start box. Daylight.",
       "city": "Oulu",
       "pose": [
-        382154.6,
-        7303004.5,
-        1.447
+        381807.1,
+        7302936.0,
+        3.107
       ],
       "start_box_center": [
         383200.8,
@@ -746,7 +746,8 @@
         90
       ],
       "zoom": 2.0,
-      "view": "2d",
+      "view": "3d",
+      "camera": "top",
       "requires": {
         "roadworks_outside_start_box": 1
       },
@@ -853,34 +854,6 @@
       "id": "ferry_car_3d",
       "description": "A road ferry at a ferry landing, the taxi waiting on the slip",
       "why": "A road ferry (OSM route=ferry, ferry=secondary, 925 m): the taxi 8 m back from the route's east end, facing the deck of the ferry docked there (or under way, after its 40 s wait).",
-      "city": "Kustavi",
-      "pose": [
-        189532.1,
-        6725218.5,
-        -3.033
-      ],
-      "start_time": "2026-07-15T12:00",
-      "weather": "clear",
-      "cloud": 0.1,
-      "wetness": [
-        0.0,
-        0.05
-      ],
-      "sun_altitude_deg": [
-        30,
-        90
-      ],
-      "zoom": 1.0,
-      "requires": {
-        "buildings_in_view": 0
-      },
-      "measure_s": 3
-    },
-    {
-      "id": "ferry_car_2d",
-      "description": "The same ferry landing in the 2D view: the ferry drawn under the vehicles",
-      "why": "As ferry_car_3d, 2D: the ferry layer is below the cars it carries.",
-      "view": "2d",
       "city": "Kustavi",
       "pose": [
         189532.1,
@@ -1156,64 +1129,6 @@
       "lane_assist": true,
       "speed_limiter": false,
       "drive_s": 12
-    },
-    {
-      "id": "vehicle_lineup_2d_day",
-      "description": "Every vehicle kind the 2D view draws, one per row, top-down by day",
-      "why": "Size and silhouette check per kind (docs/specs/vehicle-realism-audit.md) on a real street: the lineup is drawn by the client east of the taxi.",
-      "city": "Helsinki",
-      "pose": [
-        385325.8,
-        6671757.1,
-        0.0
-      ],
-      "start_time": "2026-06-20T13:00",
-      "weather": "clear",
-      "cloud": 0.1,
-      "wetness": [
-        0.0,
-        0.05
-      ],
-      "sun_altitude_deg": [
-        40,
-        90
-      ],
-      "zoom": 2.0,
-      "requires": {
-        "buildings_in_view": 3
-      },
-      "measure_s": 2,
-      "view": "2d",
-      "lineup": true
-    },
-    {
-      "id": "vehicle_lineup_2d_night",
-      "description": "The same 2D vehicle lineup at night: lamps, beams, the taxi sign",
-      "why": "Size and silhouette check per kind (docs/specs/vehicle-realism-audit.md) on a real street: the lineup is drawn by the client east of the taxi.",
-      "city": "Helsinki",
-      "pose": [
-        385325.8,
-        6671757.1,
-        0.0
-      ],
-      "start_time": "2026-10-20T22:30",
-      "weather": "clear",
-      "cloud": 0.2,
-      "wetness": [
-        0.0,
-        0.05
-      ],
-      "sun_altitude_deg": [
-        -90,
-        -12
-      ],
-      "zoom": 2.0,
-      "requires": {
-        "buildings_in_view": 3
-      },
-      "measure_s": 2,
-      "view": "2d",
-      "lineup": true
     },
     {
       "id": "vehicle_lineup_3d_day",
@@ -1493,56 +1408,6 @@
         2.89
       ],
       "lineup_along_road": true
-    },
-    {
-      "id": "camp_pitch_2d_nallikari",
-      "description": "A camper van, a caravan and a tent on their pitches at Nallikari camping, 2D top-down: the camper drawn at its streamed length",
-      "why": "Oulu, Nallikari camping: mapped point pitches inside the campsite; populate_camp_pitches puts a camper_van on the pitch at 425660.5, 7212600.6, a caravan 8 m west of it and a tent 16 m west (each pitch: campsites.py's 5 m envelope around the point). camera_at holds the camera between the camper and caravan pitches; the taxi waits on the campsite service road about 20 m north (pose), since on a pitch it would cover the camper and stand off the road. Zoom 5 (45 px/m) resolves the 0.24 m lights. Readiness needs the camper in view, its drawn body within 10 % of its row and each row's footprint inside its pitch. Daylight, clear.",
-      "city": "Oulu",
-      "pose": [
-        425646.3,
-        7212617.6,
-        2.848
-      ],
-      "camera_at": [
-        425656.5,
-        7212602.0
-      ],
-      "pitches": [
-        [
-          425660.5,
-          7212600.6,
-          5.0
-        ],
-        [
-          425652.6,
-          7212603.4,
-          5.0
-        ],
-        [
-          425644.3,
-          7212606.5,
-          5.0
-        ]
-      ],
-      "start_time": "2026-06-20T13:00",
-      "weather": "clear",
-      "cloud": 0.1,
-      "wetness": [
-        0.0,
-        0.05
-      ],
-      "sun_altitude_deg": [
-        40,
-        90
-      ],
-      "zoom": 5.0,
-      "view": "2d",
-      "requires": {
-        "camper_pitch_in_view": 1
-      },
-      "measure_s": 2,
-      "seed": 1
     },
     {
       "id": "pbf_fallback_notice_day",
@@ -3170,7 +3035,8 @@
         90
       ],
       "zoom": 2.0,
-      "view": "2d",
+      "view": "3d",
+      "camera": "top",
       "requires": {
         "buildings_in_view": 0
       },

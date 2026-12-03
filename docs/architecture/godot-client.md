@@ -27,9 +27,9 @@ existing OSM pipeline.
                                   TCP socket (loopback, JSON lines)
                                        ▼
                                  Godot client (godot/)
-   SimClient ─► MapLayer/MapChunk   StateBuffer ─► EntityLayer ─► Camera2D
-                     └─► Buildings3D (godot-21 prototype): SubViewport + Camera3D
-                         (top-down perspective, follows Camera2D) ─► Sprite2D at z 7
+   SimClient ─► MapLayer/MapChunk   StateBuffer ─► EntityLayer
+                     └─► Buildings3D: one World3D Node3D, drawn directly by the
+                         gameplay viewport through the active Camera3D (WorldCamera)
                                          │
                             HUD (hud.gd) ◄┴► AudioManager (audio_events.json → game sound catalog)
                                               buses: Master > Game, Environment, UI
@@ -530,19 +530,17 @@ Nobody has listened to it; these are measurements of the output.
   panning, timing and counts. The new sounds also passed a manual
   listening review (2026-10-03).
 
-## Buildings: 2D map + lightweight 3D layer (godot-21, prototype)
+## World: one 3D scene (Forward+ / Vulkan)
 
-The game stays 2D. Only buildings are 3D (`buildings_3d.gd`):
-- 2D `(x, y)` → 3D `(x, 0, y)`
-- a straight-down perspective `Camera3D` (30° FOV, `--building-fov` to try
-  others) whose ground plane matches the `Camera2D` exactly
-- one `ArrayMesh` per chunk, rendered in a transparent `SubViewport` and drawn
-  as a `Sprite2D` at z 7
-- a second, additive pass for lit windows at z 21, rendered only at night
-
-`--buildings 2d` keeps the godot-20 renderer for comparison until the 3D
-layer is accepted. The details and measurements are in the parity doc's
-godot-21 section.
+The whole world is 3D (`buildings_3d.gd` owns the `World3D` node):
+- map `(x, y)` → 3D `(x, 0, y)`; +X east, +Y up, -Z north
+- chase, driver-eye, on-foot and top-down are `Camera3D` modes of the same
+  world (`camera_modes.gd`, `world_camera.gd`); there is no Camera2D, no
+  `SubViewport`→`Sprite2D` composite and no alternate 2D renderer
+- picking, labels, navigation, audio panning and streaming interest are
+  computed from the active camera (`world_camera.gd`)
+- `--outdoor-2d`, `--buildings 2d` and `make run-2d` are retired and exit with
+  an actionable error
 
 ## Driving camera modes (`camera_modes.gd`, docs/specs/third-person-camera.md)
 

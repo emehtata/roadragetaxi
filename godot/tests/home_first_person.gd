@@ -99,10 +99,9 @@ func _run() -> void:
 	var view := View.new()
 	view._recenter_mouse = false
 	root.add_child(view)
-	var exterior := Camera2D.new()
-	root.add_child(exterior)
+	var exterior := preload("res://world_camera.gd").new()
 	exterior.position = Vector2(17, 29)
-	var original_camera := exterior.transform
+	var original_camera := exterior.position
 	for plan in plans:
 		check(view.enter(plan), str(plan["building_id"]) + ": safe spawn")
 		if not view.visible:
@@ -235,7 +234,7 @@ func _run() -> void:
 			check(is_equal_approx(p.rotation.y, yaw - offset.x * p.mouse_sensitivity), "X11 cursor motion preserves horizontal direction")
 			check(is_equal_approx(p.head.rotation.x, pitch - offset.y * p.mouse_sensitivity), "X11 cursor motion preserves vertical direction")
 	view.leave()
-	check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and exterior.transform == original_camera, "exit restores cursor and preserves exterior camera")
+	check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and exterior.position == original_camera, "exit restores cursor and preserves exterior camera")
 	var invalid: Dictionary = plans[0].duplicate(true)
 	invalid["footprint"] = [[100, 100], [101, 100], [101, 101], [100, 101]]
 	check(not view.enter(invalid) and not view.visible, "invalid spawn fails without leaving resources")
@@ -249,7 +248,6 @@ func _run() -> void:
 	no_walls.erase("walls")
 	check(not view.enter(no_walls), "missing walls cannot open an unbounded interior")
 	view.free()
-	exterior.free()
 	# Exercise the game's actual entry, input, pause and mode-selection paths.
 	var shell := Shell.new()
 	root.add_child(shell)

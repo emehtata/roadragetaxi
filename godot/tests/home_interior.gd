@@ -16,11 +16,10 @@ class Game extends Node:
 	var drive := DriveInput.new()
 	var sim := Client.new()
 	var _help: PanelContainer
-	var camera := Camera2D.new()
+	var camera := preload("res://world_camera.gd").new()
 	func _ready() -> void:
 		process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(sim)
-		add_child(camera)
 
 class Shell extends 'res://startup.gd':
 	func _ready() -> void:

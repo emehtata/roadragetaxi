@@ -335,7 +335,7 @@ navigation, PBF, traffic-world, level-routing and server/client tests are retain
 The rendering check is reproducible with:
 
 ```sh
-godot --path godot --display-driver x11 --rendering-driver opengl3 \
+godot --path godot --display-driver x11 --rendering-driver vulkan \
   --script res://tests/intercity_render.gd
 ```
 

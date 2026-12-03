@@ -75,7 +75,7 @@ res://tests/intercity_loading_shot.gd  # screenshot of a real game launch with s
 res://tests/intercity_render.gd  # visual regression: screenshot tool
 res://tests/limit_sign_shot.gd  # rendered measurement: waits for a drawn frame, hangs headless
 res://tests/metallic_paint_render.gd  # rendered regression: needs a display
-res://tests/nav_clear.gd  # rendered regression: needs a display (gl_compatibility)
+res://tests/nav_clear.gd  # rendered regression: needs a display (forward_plus)
 res://tests/pause_phone.gd  # takes a screenshot mid-test (frame_post_draw): hangs headless
 res://tests/road_snow_render.gd  # rendered pixel regression: needs a display
 res://tests/road_strokes.gd  # rendered regression: needs a display

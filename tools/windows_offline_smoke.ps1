@@ -122,7 +122,7 @@ try {
     if (-not $ready) { throw "bundled sample server did not listen within 90 seconds; see $serverErrPath" }
 
     $game = Start-CapturedProcess $gameExe @(
-        "--headless", "--rendering-method", "gl_compatibility", "--log-file", $gameLogPath,
+        "--headless", "--rendering-method", "forward_plus", "--rendering-driver", "vulkan", "--log-file", $gameLogPath,
         "--", "--port", "$port", "--selftest"
     ) $install $gameOutPath $gameErrPath
     if (-not $game.Process.WaitForExit(60000)) {

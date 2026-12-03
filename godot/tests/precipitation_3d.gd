@@ -30,7 +30,7 @@ func run() -> void:
 	test_layers_near_faster()
 	test_drop_count_matches_intensity_and_cap()
 	test_hidden_when_underground_or_clear()
-	test_overlay_hidden_when_3d_active()
+	test_weather_layer_has_no_2d_overlay()
 	test_snow_volume_follows_ground_height()
 	test_snow_reentry_initialization()
 	test_intensity_drift_does_not_restart()
@@ -78,20 +78,13 @@ func test_hidden_when_underground_or_clear() -> void:
 	p.free()
 
 
-func test_overlay_hidden_when_3d_active() -> void:
+func test_weather_layer_has_no_2d_overlay() -> void:
 	var weather := WeatherLayer.new()
-	var sky := CanvasLayer.new()
 	var world := Node2D.new()
-	host.add_child(sky)
 	host.add_child(world)
-	weather.setup(sky, world)
-	weather.precipitation_3d = true
+	weather.setup(world)
 	weather.update(0.016, {"weather": {"weather_type": "rain", "wetness": 1.0}}, Vector2.ZERO, false)
-	check(weather.precipitation.visible == false, "the 2D overlay is hidden while the 3D view draws the drops")
-	weather.precipitation_3d = false
-	weather.update(0.016, {"weather": {"weather_type": "rain", "wetness": 1.0}}, Vector2.ZERO, false)
-	check(weather.precipitation.visible, "the overlay stays the fallback without 3D")
-	sky.free()
+	check(weather.kind == "rain" and not "precipitation" in weather and not "particles" in weather, "weather_layer keeps no 2D precipitation overlay or particle pool")
 	world.free()
 	weather.free()
 

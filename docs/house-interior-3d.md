@@ -76,7 +76,7 @@ home's front door; the server still decides whether entry is allowed.
 `home_first_person.gd` owns an isolated SubViewport/World3D on the same overlay
 layer as the 2D walk. It creates `home_interior_3d.gd` and one `home_player_3d.gd`
 CharacterBody3D only on entry. The surrounding map, exterior building renderers
-and Camera2D are untouched; their roofs cannot obstruct the separate interior
+and world camera are untouched; their roofs cannot obstruct the separate interior
 world. Leaving, disconnecting, switching modes, or removing the game frees the
 viewport, geometry, collisions and controller.
 
