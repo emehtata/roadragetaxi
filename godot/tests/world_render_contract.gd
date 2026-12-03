@@ -7,6 +7,7 @@ extends SceneTree
 
 const B3 := preload("res://buildings_3d.gd")
 const Entities := preload("res://entity_layer.gd")
+const MapChunk := preload("res://map_chunk.gd")
 const WATCHED := ["main.gd", "entity_layer.gd", "wildlife.gd", "weather_layer.gd", "holiday_layer.gd", "labels.gd", "nav_overlay.gd", "buildings_3d.gd"]
 
 var failed := false
@@ -24,6 +25,9 @@ func _initialize() -> void:
 	test_entity_render_contract()
 	test_underground_actor_effects()
 	test_smoke_deck_elevation()
+	test_bridge_ends_split_way()
+	test_deck_base_without_ends_ramps()
+	test_bridge_chain_heights()
 	print("world_render_contract: ", "FAIL" if failed else "ok")
 	quit(1 if failed else 0)
 
@@ -264,3 +268,34 @@ func test_level_roads() -> void:
 	map.free()
 	Chunk.build_async = was_async
 	layer.free()
+
+
+func test_bridge_ends_split_way() -> void:
+	# Two chained layer-1 ways; the outer ends meet a layer-0 road (0.6 m off) and a dead end.
+	var ways := [{"points": [[0, 0], [0, 100]], "layer": 1}, {"points": [[0.3, 100.2], [0, 200]], "layer": 1},
+		{"points": [[-50, 0.6], [50, 0.6]]}]
+	var ends := MapChunk.bridge_ends_of(ways, Vector2.ZERO)
+	check(ends.size() == 2 and ends.has(Vector2(0, 0)) and ends.has(Vector2(0, -200)), "a split bridge has its two outer ends, not 0 and not the join")
+
+
+func test_deck_base_without_ends_ramps() -> void:
+	var own := PackedVector2Array([Vector2(0, 0), Vector2(0, -100)])
+	var empty := PackedVector2Array()
+	check(absf(B3.deck_base(Vector2(0, 0), 1, empty, {}, own)) < 0.01 and absf(B3.deck_base(Vector2(0, -100), 1, empty, {}, own)) < 0.01, "a deck with no ends ramps to the ground at its own endpoints")
+	check(is_equal_approx(B3.deck_base(Vector2(0, -50), 1, empty, {}, own), B3.DECK_M), "and is full height in the middle")
+
+
+func test_bridge_chain_heights() -> void:
+	# A two-way layer-1 chain; its east joining road lies in the next chunk, so only the west one is in the list.
+	var ways := [{"points": [[0, 0], [0, 100]], "layer": 1}, {"points": [[0, 100], [0, 200]], "layer": 1}, {"points": [[-50, 0], [0, 0]]}]
+	var ends := MapChunk.bridge_ends_of(ways, Vector2.ZERO)
+	check(B3.deck_base(Vector2(0, 0), 1, ends) < 0.5 and B3.deck_base(Vector2(0, -200), 1, ends) < 0.5, "deck is at the ground at both chain ends")
+	var last := B3.deck_base(Vector2(0, 0), 1, ends)
+	var top := 0.0
+	var worst := 0.0
+	for y in range(1, 201):  # along way 1 then way 2, across their join at y = 100
+		var h := B3.deck_base(Vector2(0, -y), 1, ends)
+		worst = maxf(worst, absf(h - last))
+		last = h
+		top = maxf(top, h)
+	check(worst <= 0.5 and top > B3.DECK_M - 0.5, "deck height is continuous across the join (max step %.2f m) and reaches full height (%.2f m)" % [worst, top])

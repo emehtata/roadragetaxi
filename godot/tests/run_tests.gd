@@ -4046,7 +4046,7 @@ func test_buildings_3d() -> void:
 	var ways := [{"points": [[100, 20], [100, 180]], "layer": 1}, {"points": [[100, 0], [100, 20]]}, {"points": [[100, 180], [100, 200]], "layer": 1},
 		{"points": [[0, 100], [200, 100]]}]
 	var ends := MapChunk.bridge_ends_of(ways, Vector2.ZERO)
-	check(ends.size() == 1 and ends[0].is_equal_approx(Vector2(100, -20)), "a bridge's end is where it meets a lower road, not where it joins more bridge")
+	check(ends.size() == 2 and ends.has(Vector2(100, -20)) and not ends.has(Vector2(100, -180)), "a bridge's end is where it meets a lower road or ends, not where it joins more bridge")
 	check(is_equal_approx(B3.deck_height(Vector2(100, -100), 1, ends), B3.DECK_M) and B3.deck_height(Vector2(100, -40), 1, ends) > 0.0
 		and B3.deck_height(Vector2(100, -40), 1, ends) < B3.DECK_M and B3.deck_height(Vector2(100, -20), 1, ends) == 0.0
 		and B3.deck_height(Vector2(5, 5), -1, ends) < 0.0, "the deck: full height on the bridge, ramping to its end; a tunnel below ground")

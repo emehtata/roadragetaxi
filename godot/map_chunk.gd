@@ -355,19 +355,30 @@ static func ground_height(grid: Dictionary, at: Vector2) -> float:
 ## (buildings_3d.deck_height). From the whole ways the server sends to every
 ## chunk they touch, so neighbouring chunks agree.
 static func bridge_ends_of(roads: Array, origin: Vector2) -> PackedVector2Array:
-	var lower := {}  # a rounded point -> the lowest layer with a road through it
-	for road in roads:
-		var layer := int(road.get("layer", 0))
-		for point in road["points"]:
+	var at := {}  # a rounded point -> [[layer, road index, x, y]] of every way point there
+	for index in roads.size():
+		var layer := int(roads[index].get("layer", 0))
+		for point in roads[index]["points"]:
 			var key := Vector2i(roundi(point[0]), roundi(point[1]))
-			lower[key] = mini(int(lower.get(key, layer)), layer)
+			if not at.has(key):
+				at[key] = []
+			at[key].append([layer, index, point[0], point[1]])
 	var ends := PackedVector2Array()
-	for road in roads:
-		var layer := int(road.get("layer", 0))
-		if layer <= 0 or road["points"].size() < 2:
+	for index in roads.size():
+		var layer := int(roads[index].get("layer", 0))
+		if layer <= 0 or roads[index]["points"].size() < 2:
 			continue
-		for point in [road["points"][0], road["points"][-1]]:
-			if int(lower.get(Vector2i(roundi(point[0]), roundi(point[1])), layer)) < layer:
+		for point in [roads[index]["points"][0], roads[index]["points"][-1]]:
+			var lower := false
+			var continues := false
+			for dx in range(-1, 2):  # snap within 1 m, not exact rounding
+				for dy in range(-1, 2):
+					for other in at.get(Vector2i(roundi(point[0]) + dx, roundi(point[1]) + dy), []):
+						if other[1] == index or Vector2(other[2] - point[0], other[3] - point[1]).length() > 1.0:
+							continue
+						lower = lower or other[0] < layer
+						continues = continues or other[0] >= layer
+			if lower or not continues:  # meets a lower road, or no bridge way carries on from it (chain end)
 				ends.append(MapMath.point(origin, point[0], point[1]))
 	return ends
 

@@ -3008,13 +3008,17 @@ static func surface_height(y: float, grid: Dictionary, at: Vector2) -> float:
 
 
 ## The raw deck/ramp height plus the bilinear ground (no road lift): the bridge mesh and things on terrain.
-static func deck_base(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}) -> float:
+## `own` is the bridge way's own points: with no end within its length, the deck ramps from its first/last point.
+## ponytail: an inner way of a chain whose ends sit in no list dips at its joins; chains are whole in bridge_ends_of.
+static func deck_base(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, own := PackedVector2Array()) -> float:
 	var ground := ground_height(grid, at)
 	if layer <= 0:
 		return float(layer) * DECK_M + ground
 	var nearest := INF
 	for end in ends:
 		nearest = minf(nearest, at.distance_to(end))
+	if own.size() >= 2 and nearest > own[0].distance_to(own[-1]):
+		nearest = minf(at.distance_to(own[0]), at.distance_to(own[-1]))
 	return float(layer) * DECK_M * smoothstep(0.0, RAMP_M, nearest) + ground
 
 
@@ -3197,8 +3201,8 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 			for k in pieces:
 				var a := points[i].lerp(points[i + 1], float(k) / pieces)
 				var b := points[i].lerp(points[i + 1], float(k + 1) / pieces)
-				var ha := deck_base(a, bridge[3], ends)
-				var hb := deck_base(b, bridge[3], ends)
+				var ha := deck_base(a, bridge[3], ends, {}, points)
+				var hb := deck_base(b, bridge[3], ends, {}, points)
 				_deck_piece(out, a, b, half, ha, hb, bridge[2], 0.002 * clampi(bridge[4], 0, 8))
 				if bridge[5] != null and half >= 2.0 and (k % 2 == 0 or bridge[6]):  # its centre line, dashed by pieces
 					_sloped_strip(out, "road", a, b, MARKING_HALF_M, ha + 0.05, hb + 0.05, bridge[5], Vector2.ZERO, Vector2.ZERO)
