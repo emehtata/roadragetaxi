@@ -14,7 +14,6 @@ func capture() -> void:
 	var light: String = args[1] if args.size() > 1 else "day"
 	var group: String = args[2] if args.size() > 2 else "mixed"
 	root.size = Vector2i(1280, 720)
-	B3.use_shaded()
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL

@@ -6,6 +6,7 @@ extends SceneTree
 const CameraModes := preload("res://camera_modes.gd")
 const Route3D := preload("res://route_3d.gd")
 const EntityLayer := preload("res://entity_layer.gd")
+const Buildings3D := preload("res://buildings_3d.gd")
 
 var failed := false
 
@@ -111,6 +112,13 @@ func test_route_heights_follow_deck() -> void:
 		worst = maxf(worst, off)
 	check(worst < 1e-3, "route on the deck of its layer, %.3f m off" % worst)
 	check(vertices.size() > 6 * 2 * 4, "resampled every 2 m: %d vertices" % vertices.size())
+	var tunnel := Route3D.build(points, PackedInt32Array([-2, -2, -2, -2]), height).surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var tunnel_matches := true
+	for vertex in tunnel:
+		var base := vertex.x * 0.1 - 2.0 * Buildings3D.DECK_M + Route3D.LIFT_M
+		if not is_equal_approx(vertex.y, base) and not is_equal_approx(vertex.y, base + 0.01):
+			tunnel_matches = false
+	check(tunnel_matches, "an underground route ribbon follows the logical map-level floor")
 
 
 func test_walk_chase_pose_behind_walker() -> void:

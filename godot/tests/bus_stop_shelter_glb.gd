@@ -86,9 +86,8 @@ func test_controls_and_cache() -> void:
 	check(is_same(B3.prop_model_surfaces("bus_stop_shelter"),B3.prop_model_surfaces("bus_stop_shelter")),"immutable source cache reused")
 
 func test_chunk_streaming() -> void:
-	B3.use_shaded()
-	var flags := [Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d = true; Chunk.outdoor_3d = true; Chunk.build_async = false
+	var was_async := Chunk.build_async
+	Chunk.build_async = false
 	var map := Map.new(); root.add_child(map)
 	var message := {"chunk_id":"0_0","bounds":[0,0,100,100],"bus_stops":[{"bay":[[20,20],[70,20],[65,23],[25,23]],"label":[45,22],"angle":0,"shelter":[[42.5,25],[47.5,25],[47.5,26.6],[42.5,26.6]],"bench":null}]}
 	var original := []
@@ -104,4 +103,4 @@ func test_chunk_streaming() -> void:
 		check(count==10972*3,"actual chunk retains all shelter geometry on "+action)
 		if action == "add": original = geometry
 		else: check(original==geometry,"streamed replacement/reload retains complete source")
-	map.free(); Chunk.buildings_3d = flags[0]; Chunk.outdoor_3d = flags[1]; Chunk.build_async = flags[2]
+	map.free(); Chunk.build_async = was_async

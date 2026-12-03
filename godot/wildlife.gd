@@ -3,7 +3,6 @@
 class_name Wildlife
 extends Node2D
 
-const Entities := preload("res://entity_layer.gd")  # its _circle: draw_circle without rebuilding the disc
 const SPECIES := [&"squirrel", &"small_bird", &"pigeon", &"hare", &"fox", &"moose", &"roe_deer", &"crow", &"duck", &"gull"]
 const VALID_STATES := [&"IDLE", &"WANDER", &"FEED", &"FLEE", &"FLY", &"CROSSING"]
 const STEP_S := 0.1
@@ -26,7 +25,6 @@ var species_weights := {"squirrel": 1.0, "small_bird": 1.0, "pigeon": 1.0, "hare
 
 var animals: Array = []
 var winter := 0.0  # the season's winter weight (main.gd, from the calendar): hares turn white, squirrels grey
-var drawn_members := 0  # rendering regression check and F3/debug inspection
 var _chunks: Dictionary = {}
 var _buildings: Dictionary = {}  # chunk id -> {Vector2i cell: [building outline]}: where ground animals cannot go
 var _waters: Dictionary = {}  # chunk id -> the same grid of its water: only ducks, gulls and birds in flight go there
@@ -78,7 +76,6 @@ func clear() -> void:
 	_chunks.clear()
 	_buildings.clear()
 	_waters.clear()
-	queue_redraw()
 
 
 func remove_chunk(chunk_id: String) -> void:
@@ -89,7 +86,6 @@ func remove_chunk(chunk_id: String) -> void:
 	_chunks.erase(chunk_id)
 	_buildings.erase(chunk_id)
 	_waters.erase(chunk_id)
-	queue_redraw()
 
 
 func replace_chunk(message: Dictionary, origin: Vector2) -> void:
@@ -141,7 +137,6 @@ func replace_chunk(message: Dictionary, origin: Vector2) -> void:
 		_next_id += 1
 	_spawn_ducks(chunk_id, message.get("waters", []), rect, rng, ids)
 	_chunks[chunk_id] = ids
-	queue_redraw()
 
 
 ## Ducks float on the chunk's open water, gulls on its shores (none once it
@@ -245,7 +240,6 @@ func update(delta: float, game_time_seconds: float, view_centre: Vector2, vehicl
 	while _accumulator >= STEP_S:
 		_step(STEP_S, game_time_seconds, view_centre, vehicles)
 		_accumulator -= STEP_S
-	queue_redraw()
 
 
 func _step(dt: float, game_time_seconds: float, view_centre: Vector2, vehicles: Array) -> void:
@@ -322,16 +316,7 @@ static func _speed(species: String, state: String) -> float:
 		"fox": 1.5, "moose": 1.0, "roe_deer": 1.2, "crow": 0.65, "duck": 0.4, "gull": 0.5}.get(species, 1.0)
 
 
-func _draw() -> void:
-	drawn_members = 0
-	var view := Buildings3D.view_rect(get_viewport_rect().size).grow(5.0)  # on screen only: animals live 900 m out, the view is ~150 m
-	for animal in animals:
-		if view.has_point(animal["position"]) and not Buildings3D.opaque:
-			_draw_animal(animal)
-
-
 ## In the outdoor 3D view the entity layer renders every species as a mesh.
-const Buildings3D := preload("res://buildings_3d.gd")
 const COATS := {"horse": Color8(139, 91, 57), "small_bird": Color8(54, 49, 42), "pigeon": Color8(92, 99, 108), "crow": Color8(42, 43, 45), "duck": Color8(120, 98, 72),
 	"gull": Color8(242, 243, 240), "squirrel": Color8(144, 79, 38), "hare": Color8(142, 126, 101), "fox": Color8(194, 91, 38),
 	"roe_deer": Color8(151, 104, 62), "moose": Color8(91, 67, 48)}
@@ -342,84 +327,6 @@ func coat(species: String) -> Color:
 	return winter_coat(species, COATS.get(species, Color.GRAY), winter)
 
 
-func _draw_animal(animal: Dictionary) -> void:
-	var at: Vector2 = animal["position"]
-	var direction := Vector2.from_angle(animal["heading"])
-	var species: String = animal["species"]
-	var scale_m: float = {"small_bird": 0.65, "pigeon": 0.72, "crow": 0.8, "duck": 0.75, "gull": 0.85, "squirrel": 0.3, "hare": 0.42,
-		"fox": 0.65, "roe_deer": 0.85, "moose": 1.15}.get(species, 0.4)
-	var color := coat(species)
-	var members := 5 if species == "small_bird" else (3 if species in ["pigeon", "duck"] else (2 if species == "gull" else 1))
-	drawn_members += members
-	var flying: bool = animal["state"] == "FLY"
-	var seconds := Time.get_ticks_msec() / 1000.0
-	for member in members:
-		var offset := Vector2.ZERO if member == 0 else Vector2.from_angle(float(animal["id"] * 2 + member * 2)) * (1.5 + member * 0.8)
-		if flying:  # each member flaps on its own beat
-			_draw_flying(at + offset, direction, scale_m, color, species, seconds + float(animal["id"] * 7 + member * 3) * 0.13)
-		else:
-			_draw_body(at + offset, direction, scale_m, color, species, int(animal["id"]))
-
-
-## A bird in flight from above: two swept
-## wings (arm and hand) that beat - wider when spread, narrower and swept
-## back on the upstroke - a slim body, head and fan tail. Quads and
-## triangles only, drawn as is: no polygon triangulation to fail.
-const FLIGHT := {  # span (x scale), flaps per second, wing chord (x scale)
-	"small_bird": [1.7, 4.5, 0.42],
-	"pigeon": [2.0, 3.2, 0.40],
-	"crow": [2.3, 2.2, 0.55],
-	"duck": [2.0, 5.0, 0.36],  # narrow wings, fast beats
-	"gull": [3.0, 1.8, 0.38],  # long narrow wings, slow beats
-}
-const GULL_MANTLE := Color8(158, 167, 176)  # a herring gull's grey back and wings
-const GULL_TIPS := Color8(38, 38, 40)
-const GULL_BILL := Color8(236, 196, 60)
-
-
-func _draw_flying(at: Vector2, direction: Vector2, scale_m: float, color: Color, species: String, seconds: float) -> void:
-	var shape: Array = FLIGHT.get(species, FLIGHT["pigeon"])
-	var beat := sin(seconds * TAU * float(shape[1]))  # +1 wings level and spread, -1 raised (seen shorter from above)
-	var spread := 0.62 + 0.38 * (beat * 0.5 + 0.5)
-	var sweep := (1.0 - spread) * 0.9  # tips swept back as the wing rises
-	var span: float = scale_m * float(shape[0]) * spread
-	var chord: float = scale_m * float(shape[2])
-	var side := direction.orthogonal()
-	var feather := color.lightened(0.18)
-	if species == "gull":  # grey wings with black tips
-		_draw_wings(at, direction, side, span, chord, sweep * scale_m, GULL_MANTLE, GULL_TIPS)
-	else:
-		_draw_wings(at, direction, side, span, chord, sweep * scale_m, color, feather)
-	var body := PackedVector2Array([at + direction * scale_m * 0.6, at + side * scale_m * 0.24,
-		at - direction * scale_m * 0.6, at - side * scale_m * 0.24])
-	draw_primitive(body, PackedColorArray([color.darkened(0.08)]), PackedVector2Array())
-	var tail := at - direction * scale_m * 0.5
-	draw_primitive(PackedVector2Array([tail, tail - direction * scale_m * 0.5 + side * scale_m * 0.26,
-		tail - direction * scale_m * 0.5 - side * scale_m * 0.26]), PackedColorArray([color]), PackedVector2Array())
-	Entities._circle(self, at + direction * scale_m * 0.62, scale_m * 0.19, color.lightened(0.05))
-	if species in ["crow", "pigeon", "gull"]:  # the bill
-		var bill := at + direction * scale_m * 0.78
-		draw_line(bill, bill + direction * scale_m * 0.18, {"crow": Color8(30, 30, 28), "gull": GULL_BILL}.get(species, Color8(200, 170, 120)), scale_m * 0.08)
-
-
-func _draw_wings(at: Vector2, direction: Vector2, side: Vector2, span: float, chord: float, sweep: float,
-		arm_color: Color, hand_color: Color) -> void:
-	for sign: float in [-1.0, 1.0]:
-		var out: Vector2 = side * sign
-		# From above a bird's wing is an M: the arm angles forward from the
-		# body, the hand sweeps back to its tip; broad at the root.
-		var root_front: Vector2 = at + direction * chord * 0.5
-		var root_back: Vector2 = at - direction * chord * 0.75
-		var elbow: Vector2 = at + out * span * 0.42 + direction * chord * (0.35 - sweep * 0.3)
-		var elbow_front: Vector2 = elbow + direction * chord * 0.3
-		var elbow_back: Vector2 = elbow - direction * chord * 0.75
-		var tip: Vector2 = at + out * span - direction * (chord * 0.55 + sweep)
-		draw_primitive(PackedVector2Array([root_front, elbow_front, elbow_back, root_back]),
-			PackedColorArray([arm_color]), PackedVector2Array())
-		draw_primitive(PackedVector2Array([elbow_front, tip, elbow_back]),
-			PackedColorArray([hand_color]), PackedVector2Array())
-
-
 ## A Finnish winter coat, blended in with the season (moulting through
 ## autumn and spring): the mountain hare turns white, the red squirrel grey.
 static func winter_coat(species: String, color: Color, winter_weight: float) -> Color:
@@ -427,107 +334,3 @@ static func winter_coat(species: String, color: Color, winter_weight: float) -> 
 		"hare": return color.lerp(Color8(238, 238, 234), clampf(winter_weight, 0.0, 1.0))
 		"squirrel": return color.lerp(Color8(120, 118, 116), clampf(winter_weight, 0.0, 1.0))
 	return color
-
-
-## An animal on the ground, from above: its own silhouette per species
-## (scale_m: about half its body length). No shadows: they would not follow the sun as buildings' do. Circles,
-## quads and triangles only, drawn as is - no polygon triangulation to fail.
-func _draw_body(at: Vector2, direction: Vector2, scale_m: float, color: Color, species: String, id: int) -> void:
-	if direction.length_squared() < 1e-6:
-		direction = Vector2.RIGHT  # standing still: any facing, never a collapsed body
-	var d := direction.normalized() * scale_m  # along the body, one scale_m long
-	var s := direction.normalized().orthogonal() * scale_m
-	var light := color.lightened(0.15)
-	var dark := color.darkened(0.25)
-	match species:
-		"fox":
-			_quad(at - d * 0.45 + s * 0.1, at - d * 0.45 - s * 0.1, at - d * 1.15 - s * 0.17, at - d * 1.15 + s * 0.17, color)
-			Entities._circle(self, at - d * 1.2, scale_m * 0.15, Color8(240, 235, 225))  # the white tail tip
-			_capsule(at + d * 0.35, at - d * 0.45, scale_m * 0.22, color)
-			Entities._circle(self, at + d * 0.6, scale_m * 0.2, light)
-			_tri(at + d * 0.98, at + d * 0.7 + s * 0.12, at + d * 0.7 - s * 0.12, light)  # snout
-			for side: float in [-1.0, 1.0]:  # pointed ears, black backs
-				_tri(at + d * 0.58 + s * 0.12 * side, at + d * 0.48 + s * 0.3 * side, at + d * 0.68 + s * 0.24 * side, dark)
-		"hare":
-			_capsule(at + d * 0.2, at - d * 0.35, scale_m * 0.3, color)
-			Entities._circle(self, at - d * 0.62, scale_m * 0.13, Color8(235, 232, 225))  # the white scut
-			Entities._circle(self, at + d * 0.48, scale_m * 0.2, light)
-			for side: float in [-1.0, 1.0]:  # long ears raised back in a V over the shoulders, dark tips
-				var tip := at - d * 0.12 + s * 0.46 * side  # past the body's outline: visible against the ground
-				_quad(at + d * 0.48 + s * 0.05 * side, at + d * 0.5 + s * 0.17 * side, tip + d * 0.07, tip - d * 0.05,
-					color.darkened(0.3) if color.v < 0.8 else color.darkened(0.08))  # (white in winter; the tips stay black)
-				_tri(tip + d * 0.07, tip - d * 0.05, tip - d * 0.16 + s * 0.06 * side, Color8(30, 26, 22))
-		"squirrel":
-			for k in 5:  # the big bushy tail: up from the back and curling over to one side
-				var curl := float(k) / 4.0
-				Entities._circle(self, at - d * (0.45 + 0.45 * sin(curl * 2.2)) + s * (0.55 * (1.0 - cos(curl * 2.4))),
-					scale_m * (0.2 + 0.08 * sin(curl * PI)), light if k % 2 else color.lightened(0.05))
-			_capsule(at + d * 0.2, at - d * 0.3, scale_m * 0.22, color)
-			Entities._circle(self, at + d * 0.45, scale_m * 0.18, light)
-			for side: float in [-1.0, 1.0]:
-				_tri(at + d * 0.5 + s * 0.1 * side, at + d * 0.42 + s * 0.22 * side, at + d * 0.58 + s * 0.16 * side, dark)
-		"roe_deer":
-			_capsule(at + d * 0.4, at - d * 0.45, scale_m * 0.27, color)
-			Entities._circle(self, at - d * 0.58, scale_m * 0.15, Color8(238, 228, 205))  # the pale rump patch
-			_capsule(at + d * 0.55, at + d * 0.78, scale_m * 0.13, color.lightened(0.05))  # neck and head
-			_tri(at + d * 1.0, at + d * 0.82 + s * 0.08, at + d * 0.82 - s * 0.08, dark)  # muzzle
-			for side: float in [-1.0, 1.0]:
-				_tri(at + d * 0.74 + s * 0.08 * side, at + d * 0.64 + s * 0.26 * side, at + d * 0.8 + s * 0.2 * side, color.darkened(0.1))
-		"moose":
-			_capsule(at + d * 0.35, at - d * 0.5, scale_m * 0.32, color)
-			Entities._circle(self, at + d * 0.22, scale_m * 0.24, dark)  # the shoulder hump
-			_capsule(at + d * 0.62, at + d * 0.98, scale_m * 0.14, color.darkened(0.1))  # long head
-			Entities._circle(self, at + d * 1.02, scale_m * 0.15, dark)  # the broad muzzle
-			if id % 2 == 0:  # a bull: pale palmate antlers
-				var antler := Color8(205, 190, 160)
-				for side: float in [-1.0, 1.0]:  # broad palms out to the sides and back from the head
-					var base := at + d * 0.62 + s * 0.1 * side
-					_quad(base, base + d * 0.12 + s * 0.42 * side, base - d * 0.12 + s * 0.62 * side, base - d * 0.2 + s * 0.2 * side, antler)
-					for tine in 3:  # the tines along the palm's front edge
-						var on := base + d * (0.1 - tine * 0.1) + s * (0.42 + tine * 0.09) * side
-						_tri(on, on + d * 0.04 + s * 0.12 * side, on - d * 0.05 + s * 0.06 * side, antler)
-		"duck":  # afloat: a ripple ring, a boat-shaped body, mallard drakes green-headed
-			Entities._circle(self, at, scale_m * 0.62, Color(1, 1, 1, 0.12))
-			_tri(at - d * 0.35, at - d * 0.7 + s * 0.12, at - d * 0.7 - s * 0.12, dark)  # tail
-			_capsule(at + d * 0.15, at - d * 0.35, scale_m * 0.3, color)
-			for side: float in [-1.0, 1.0]:
-				_quad(at + d * 0.1 + s * 0.12 * side, at + d * 0.1 + s * 0.25 * side,
-					at - d * 0.5 + s * 0.14 * side, at - d * 0.45 + s * 0.04 * side, light)
-			Entities._circle(self, at + d * 0.5, scale_m * 0.19, Color8(40, 92, 52) if id % 2 == 0 else color.lightened(0.05))
-			_quad(at + d * 0.62 + s * 0.07, at + d * 0.85 + s * 0.06, at + d * 0.85 - s * 0.06, at + d * 0.62 - s * 0.07,
-				Color8(214, 168, 52))  # the broad flat bill
-		"gull":  # standing at the shore or afloat: white, grey folded wings, black wingtips past the tail
-			Entities._circle(self, at, scale_m * 0.6, Color(1, 1, 1, 0.1))
-			_tri(at - d * 0.35, at - d * 0.75 + s * 0.15, at - d * 0.75 - s * 0.15, color.darkened(0.08))  # tail
-			_capsule(at + d * 0.15, at - d * 0.3, scale_m * 0.27, color)
-			_quad(at + d * 0.15 + s * 0.24, at + d * 0.15 - s * 0.24, at - d * 0.55 - s * 0.12, at - d * 0.55 + s * 0.12, GULL_MANTLE)
-			_tri(at - d * 0.55 + s * 0.12, at - d * 0.55 - s * 0.12, at - d * 0.95, GULL_TIPS)
-			Entities._circle(self, at + d * 0.48, scale_m * 0.18, color)
-			_tri(at + d * 0.85, at + d * 0.62 + s * 0.05, at + d * 0.62 - s * 0.05, GULL_BILL)
-		_:  # a bird on the ground: round body, folded wings, head and bill, tail
-			_tri(at - d * 0.4, at - d * 0.95 + s * 0.2, at - d * 0.95 - s * 0.2, dark)  # tail
-			_capsule(at + d * 0.15, at - d * 0.3, scale_m * 0.3, color)
-			for side: float in [-1.0, 1.0]:  # folded wings along the back
-				_quad(at + d * 0.15 + s * 0.12 * side, at + d * 0.2 + s * 0.27 * side,
-					at - d * 0.55 + s * 0.16 * side, at - d * 0.5 + s * 0.04 * side, light)
-			if species == "pigeon":
-				Entities._circle(self, at + d * 0.35, scale_m * 0.2, Color8(96, 128, 116))  # the green-purple neck sheen
-			Entities._circle(self, at + d * 0.5, scale_m * 0.2, color.lightened(0.05))
-			_tri(at + d * 0.85, at + d * 0.62 + s * 0.06, at + d * 0.62 - s * 0.06,
-				Color8(40, 40, 38) if species == "crow" else Color8(205, 175, 120))  # the bill
-
-
-## A rounded body from `back` to `front`.
-func _capsule(front: Vector2, back: Vector2, radius: float, color: Color) -> void:
-	var across := (front - back).normalized().orthogonal() * radius
-	Entities._circle(self, front, radius, color)
-	Entities._circle(self, back, radius, color)
-	_quad(front + across, front - across, back - across, back + across, color)
-
-
-func _quad(a: Vector2, b: Vector2, c: Vector2, e: Vector2, color: Color) -> void:
-	draw_primitive(PackedVector2Array([a, b, c, e]), PackedColorArray([color]), PackedVector2Array())
-
-
-func _tri(a: Vector2, b: Vector2, c: Vector2, color: Color) -> void:
-	draw_primitive(PackedVector2Array([a, b, c]), PackedColorArray([color]), PackedVector2Array())

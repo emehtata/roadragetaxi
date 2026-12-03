@@ -22,7 +22,6 @@ var wetness := 0.0  # road wetness as last applied (bucketed, see set_wetness)
 var px_per_m := 9.0  # the camera zoom, for the chunks' pixel-sized points
 var phases: Dictionary = {}  # traffic-light phases as last applied (state "traffic_lights")
 var knocked: Dictionary = {}  # knocked posts: key -> [x, y, angle, kind] (state "knocked_posts")
-var _knocked_posts: Node2D  # drawn here, from the state: a lamp has no static data (made in _ready)
 var broken_hedges: Dictionary = {}
 var _last_hedge_damage: Array = []
 var _last_obstacles := []
@@ -30,8 +29,6 @@ var _last_trees := []
 var fallen_trees: Dictionary = {}  # obstacle_key -> angle (state "knocked_trees")
 var season := [0.0, 0.0, 1.0, 0.0]  # [winter, spring, summer, autumn] as last applied
 var lights_on := false
-var _pool_group: Node2D  # every loaded chunk's street-light pools (each chunk's: their union, added once)
-var _flood_group: Node2D  # every loaded chunk's floodlit sports places
 var sports_hours := false  # state calendar.sports_lights: 07-22, when floodlights may burn
 var _fields_frozen = null
 var _lake_ice = null
@@ -41,29 +38,13 @@ var building_view_centre := Vector2.ZERO
 var shadows_enabled := true
 
 
-func _make_pool_group() -> void:
-	# godot-18: a plain container; each chunk draws the union of its pools
-	# additively. It was a CanvasGroup (paint, then add the union once):
-	# its screen-sized copy cost ~19 ms a frame at night on llvmpipe.
-	_pool_group = Node2D.new()
-	_pool_group.z_index = 6  # under the buildings (7): lamps light the street, not the roofs above them
-	_pool_group.visible = false
-	add_child(_pool_group)
-	_flood_group = Node2D.new()
-	_flood_group.z_index = 6
-	_flood_group.visible = false
-	add_child(_flood_group)
-
-
 ## Floodlights: in their hours, when the street lights are on, on the surface.
-func _show_floods() -> void:
-	_flood_group.visible = sports_hours and lights_on and map_level == 0
-
-
 func set_sports_hours(on: bool) -> void:
-	if on != sports_hours:
-		sports_hours = on
-		_show_floods()
+	sports_hours = on
+
+
+func _floods_enabled() -> bool:
+	return sports_hours and lights_on and map_level == 0
 
 
 func set_arena_lights(on: bool) -> void:
@@ -72,35 +53,16 @@ func set_arena_lights(on: bool) -> void:
 	arena_lights_on = on
 	if buildings_3d != null:
 		buildings_3d.set_arena_lights(on)
-	for chunk in _chunks.values():
-		chunk.set_arena_lights(on)
 
 
-func _ready() -> void:
-	_ground = Node2D.new()  # under everything, the landuse (z -1) included
-	_ground.z_index = -2
-	_ground.draw.connect(_draw_ground)
-	_ground.visible = not (MapChunk.outdoor_3d and MapChunk.buildings_3d)  # the 3D view draws the ground
-	add_child(_ground)
-	_buildings = Node2D.new()
-	_buildings.z_index = 7
-	add_child(_buildings)
-	_underground = Node2D.new()  # level roads (and the dark below ground), over the surface map
-	_underground.z_index = 11  # covers every surface bridge, below the player's entities (12)
-	_underground.draw.connect(_draw_underground)
-	add_child(_underground)
-	_make_pool_group()
-	_knocked_posts = Node2D.new()
-	_knocked_posts.z_index = 6
-	_knocked_posts.draw.connect(_draw_knocked_posts)
-	add_child(_knocked_posts)
 var _chunks: Dictionary = {}  # chunk_id -> MapChunk
 var map_level := 0  # the taxi's map level (state player.map_level): 0 surface, < 0 underground
 var flash = null  # the flashing speed camera (state speed_camera_flash)
-var _ground: Node2D
-var _buildings: Node2D  # every chunk's 2.5D buildings, z 7, ordered far to near (godot-17)
-var _underground: Node2D
-var buildings_3d: Node2D = null  # godot-21: the 3D building layer (MapChunk.buildings_3d)
+var buildings_3d: Node2D = null  # owner of the shared 3D world
+
+
+func _ready() -> void:
+	_layer_3d()
 
 
 ## Made on first use: main.gd reads --buildings after this node's _ready.
@@ -124,8 +86,7 @@ func set_origin(world_origin: Vector2) -> void:
 	origin = world_origin
 	clear()
 	queue_redraw()
-	if _knocked_posts != null:
-		_knocked_posts.queue_redraw()
+	_refresh_knocked_posts()
 
 
 func clear() -> void:
@@ -138,33 +99,12 @@ func clear() -> void:
 
 ## A chunk's buildings into the shared group, farthest from the current view
 ## centre first. Nearer radial volumes then cover farther ones.
-func _add_buildings(chunk: Node) -> void:
-	var centre: Vector2 = chunk._bounds_rect.get_center()
-	chunk.building_node.set_meta("depth", centre.distance_squared_to(building_view_centre))
-	chunk.building_node.set_meta("centre", centre)
-	var at := 0
-	for other in _buildings.get_children():
-		if other.get_meta("depth") > chunk.building_node.get_meta("depth"):
-			at += 1
-	_buildings.add_child(chunk.building_node)
-	_buildings.move_child(chunk.building_node, at)
-
-
 func set_building_view(view_centre: Vector2) -> void:
 	if view_centre.is_equal_approx(building_view_centre):
 		return
 	building_view_centre = view_centre
 	for chunk in _chunks.values():
 		chunk.set_building_view(view_centre)
-	var ordered := _buildings.get_children()
-	for node in ordered:
-		node.set_meta("depth", Vector2(node.get_meta("centre")).distance_squared_to(view_centre))
-	ordered.sort_custom(func(a, b):
-		return Vector2(a.get_meta("centre")).distance_squared_to(view_centre) > Vector2(b.get_meta("centre")).distance_squared_to(view_centre))
-	for i in ordered.size():
-		_buildings.move_child(ordered[i], i)
-
-
 ## godot-lights-01: how much artificial light shows (Daylight.artificial,
 ## 0 by day .. 1 at night) and the ambient multiply - continuous, no redraw:
 ## the pools fade in by their group's alpha, the buildings darken in their
@@ -175,6 +115,22 @@ var light_level := 0.0
 var _ambient := Color.WHITE  # the world's ambient multiply (set_light): the ground's clear colour takes it too
 
 
+func set_light(level: float, ambient: Color) -> void:
+	_ambient = Color(ambient, 1.0)
+	_layer_3d().set_light(level, ambient)
+	light_level = level
+	lights_on = level > 0.01
+
+
+func _free_chunk(chunk: Node) -> void:
+	for node in chunk.meshes_3d:
+		node.free()
+	chunk.meshes_3d = []
+	chunk.drop_stale_buildings()
+	MapChunk.drop_queued(chunk)
+	chunk.queue_free()
+
+
 ## rrt-018-shadows: the sun for the 3D buildings' shadows (Buildings3D.set_sun).
 func set_shadows_enabled(on: bool) -> void:
 	shadows_enabled = on
@@ -183,64 +139,18 @@ func set_shadows_enabled(on: bool) -> void:
 
 
 func set_sun(altitude_deg: float, azimuth_deg: float, cloud_cover: float) -> void:
-	if MapChunk.buildings_3d:
-		_layer_3d().set_sun(altitude_deg, azimuth_deg, cloud_cover)
+	_layer_3d().set_sun(altitude_deg, azimuth_deg, cloud_cover)
 
 
 func set_celestial_light(altitude_deg: float, azimuth_deg: float, strength: float) -> void:
-	if MapChunk.buildings_3d:
-		_layer_3d().set_celestial_light(altitude_deg, azimuth_deg, strength)
+	_layer_3d().set_celestial_light(altitude_deg, azimuth_deg, strength)
 
 
 func set_sky_bodies(sun_alt: float, sun_az: float, moon_alt: float, moon_az: float, moon_illum: float, eclipse := {}) -> void:
-	if MapChunk.buildings_3d:
-		_layer_3d().set_sky_bodies(sun_alt, sun_az, moon_alt, moon_az, moon_illum, eclipse)
-
-
-func set_light(level: float, ambient: Color) -> void:
-	if not ambient.is_equal_approx(_ambient):
-		_ambient = Color(ambient, 1.0)
-		if _ground != null:
-			_ground.queue_redraw()
-	if MapChunk.buildings_3d:
-		_layer_3d().set_light(level, ambient)
-	if is_equal_approx(level, light_level) and (level > 0.01) == lights_on:
-		return
-	light_level = level
-	if _pool_group != null:
-		_pool_group.modulate = Color(1, 1, 1, level)
-		_flood_group.modulate = Color(1, 1, 1, level)
-	var on := level > 0.01
-	if on != lights_on:
-		lights_on = on
-		if _pool_group != null:
-			_pool_group.visible = on and map_level == 0
-			_show_floods()
-		for chunk in _chunks.values():
-			chunk.set_lights_on(on)
-	for chunk in _chunks.values():
-		chunk.set_darkness(0.25 + 0.25 * level)  # the legacy 2D renderer's windows (--buildings 2d)
+	_layer_3d().set_sky_bodies(sun_alt, sun_az, moon_alt, moon_az, moon_illum, eclipse)
 
 
 ## A chunk and its street-light pools (which live in the pool group), gone now.
-func _free_chunk(chunk: Node) -> void:
-	if chunk.building_node != null and chunk.building_node.get_parent() == _buildings:
-		_buildings.remove_child(chunk.building_node)
-		chunk.building_node.free()
-	for node in chunk.meshes_3d:
-		node.free()
-	chunk.meshes_3d = []
-	chunk.drop_stale_buildings()
-	if _pool_group != null and chunk._pools.get_parent() == _pool_group:
-		_pool_group.remove_child(chunk._pools)
-		chunk._pools.free()  # out of the tree already; the chunk's own cleanup then skips it
-	if _flood_group != null and chunk._floods.get_parent() == _flood_group:
-		_flood_group.remove_child(chunk._floods)
-		chunk._floods.free()
-	MapChunk.drop_queued(chunk)  # its queued arrays and half-built surfaces go now
-	chunk.queue_free()
-
-
 func chunk_count() -> int:
 	return _chunks.size()
 
@@ -360,18 +270,8 @@ func add_chunk(message: Dictionary) -> bool:
 	chunk.set_broken_hedges(broken_hedges)
 	chunk.set_season(season)
 	chunk.set_trees_leafless(_trees_leafless)
-	chunk.set_lights_on(lights_on)
-	chunk.set_arena_lights(arena_lights_on)
 	chunk.set_flash(flash)
 	add_child(chunk)
-	if not chunk._data.get("level_roads", []).is_empty() and _underground != null:
-		_underground.queue_redraw()
-	if not chunk.street_lights.is_empty() and _pool_group != null:
-		_pool_group.add_child(chunk._pools)
-	if not chunk._data.get("floodlit", []).is_empty() and _flood_group != null:
-		_flood_group.add_child(chunk._floods)
-	if chunk.building_node != null and _buildings != null:
-		_add_buildings(chunk)
 	add_building_meshes(chunk)
 	_chunks[chunk_id] = chunk
 	_snow_redraws.erase(chunk_id)  # its initial draw already uses the latest snow
@@ -384,8 +284,6 @@ func set_px_per_m(value: float) -> void:
 	px_per_m = value
 	for chunk in _chunks.values():
 		chunk.set_px_per_m(px_per_m)
-	if _knocked_posts != null:
-		_knocked_posts.queue_redraw()
 
 
 ## The simulation's traffic-light phases this tick; chunks redraw only
@@ -420,8 +318,7 @@ func set_obstacles(knocked_posts: Array) -> void:
 		knocked[MapChunk.obstacle_key(post[0], post[1])] = post
 	for chunk in _chunks.values():
 		chunk.set_obstacles(knocked)
-	if _knocked_posts != null:
-		_knocked_posts.queue_redraw()
+	_refresh_knocked_posts()
 
 
 ## The simulation's felled trees ([x, y, angle], state "knocked_trees").
@@ -440,20 +337,20 @@ func set_knocked_trees(trees: Array) -> void:
 
 ## A post hit hard lies bent over the way the taxi went
 ## (a street lamp 4 m, a bollard 0.9 m).
-func _draw_knocked_posts() -> void:
-	var fx = buildings_3d.fx("knocked_posts") if Buildings3D.opaque and buildings_3d != null else null
-	if fx != null:
-		fx.clear()
+func _refresh_knocked_posts() -> void:
+	if buildings_3d == null:
+		return
+	var fx = buildings_3d.fx("knocked_posts")
+	fx.clear()
+	if map_level != 0:
+		fx.commit()
+		return
 	for post in knocked.values():
 		var at := MapMath.point(origin, post[0], post[1])
 		var length := 4.0 if post[3] == "street_lamp" else 0.9
 		var end := at + Vector2(cos(post[2]), -sin(post[2])) * length
-		if fx != null:  # lying on the ground the way the taxi went
-			fx.line(Buildings3D.to_3d(at, deck_height(at, 0, false) + 0.15), Buildings3D.to_3d(end, deck_height(end, 0, false) + 0.15), 0.25, Color8(88, 90, 92))
-		else:
-			_knocked_posts.draw_line(at, end, Color8(88, 90, 92), maxf(2.0 / px_per_m, 0.25))
-	if fx != null:
-		fx.commit()
+		fx.line(Buildings3D.to_3d(at, deck_height(at, 0, false) + 0.15), Buildings3D.to_3d(end, deck_height(end, 0, false) + 0.15), 0.25, Color8(88, 90, 92))
+	fx.commit()
 
 
 func set_fields_frozen(frozen: bool) -> void:
@@ -488,8 +385,6 @@ func set_season(weights: Array) -> void:
 	season = weights
 	if buildings_3d != null:
 		buildings_3d.set_snow(float(season[0]))
-	if _ground != null:
-		_ground.queue_redraw()
 	for chunk in _chunks.values():
 		chunk.set_season(season)
 
@@ -516,6 +411,8 @@ func lamp_near(at: Vector2, radius: float) -> bool:
 ## lamps): each working lamp within its pool's reach adds (1 - d/reach)²,
 ## the shape of its pool. For lighting what stands on the street (vehicles).
 func light_at(at: Vector2) -> float:
+	if map_level != 0:
+		return 0.0  # surface lamps and sports fields do not illuminate another map level
 	var total := 0.0
 	var around := Rect2(at - Vector2(20, 20), Vector2(40, 40))
 	for chunk in _chunks.values():
@@ -529,7 +426,7 @@ func light_at(at: Vector2) -> float:
 			var d: float = chunk.street_lights[i].distance_to(at)
 			if d < reach:
 				total += (1.0 - d / reach) * (1.0 - d / reach)
-		if _flood_group != null and _flood_group.visible:  # under the floodlights: near daylight
+		if _floods_enabled():  # under the floodlights: near daylight
 			for ring in chunk._data.get("floodlit", []):
 				if Geometry2D.is_point_in_polygon(at, ring):
 					return FLOODLIGHT_ON_PEOPLE
@@ -556,13 +453,6 @@ const FLOODLIGHT_ON_PEOPLE := 3.0  # light_at in a floodlit field: saturates veh
 
 
 ## 3D buildings: canopies in view project with the camera, so they redraw each frame.
-func canopies_moved(view: Rect2) -> void:
-	for chunk in _chunks.values():
-		if not chunk._canopy_layers.is_empty() and not chunk._data.get("canopies", []).is_empty() and chunk._bounds_rect.grow(50.0).intersects(view):
-			for node in chunk._canopy_layers:
-				node.queue_redraw()
-
-
 ## The weather's road wetness 0..1 (state "weather.wetness"). Applied in
 ## steps of 3/255 overlay alpha, so a slowly
 ## drying road doesn't touch every chunk every tick.
@@ -588,7 +478,7 @@ func set_road_snow(depth: float, paths: Array, falling := true) -> void:
 		var id: String = chunk._data["chunk_id"]
 		_snow_baselines[id] = minf(float(_snow_baselines[id]), depth)
 		chunk.snow_baseline = float(_snow_baselines[id])
-		if chunk.set_road_snow(depth, paths, false) and not chunk._road_layers.is_empty():
+		if chunk.set_road_snow(depth, paths, false):
 			_snow_redraws[id] = true
 	set_process(not _snow_redraws.is_empty() or not _shop_light_updates.is_empty())
 
@@ -631,7 +521,7 @@ func update_lights_3d(view: Rect2, level: float) -> void:
 					middle += p / footprint.size()
 				if area.has_point(middle):
 					shops.append([middle, 9.0, middle.distance_squared_to(centre)])
-		if _flood_group != null and _flood_group.visible:
+		if _floods_enabled():
 			for ring in chunk._data.get("floodlit", []):
 				var middle := Vector2.ZERO
 				for p in ring:
@@ -726,9 +616,6 @@ func replace_chunk(message: Dictionary) -> void:
 		keep = old.stale_buildings + old.meshes_3d
 		old.stale_buildings = []
 		old.meshes_3d = []
-		if old.building_node != null and old.building_node.get_parent() == _buildings:
-			keep.append(old.building_node)
-			old.building_node = null
 		remove_chunk(message["chunk_id"])
 	add_chunk(message)
 	_chunks[message["chunk_id"]].keep_until_built(keep)
@@ -751,37 +638,13 @@ func remove_chunk(chunk_id: String) -> bool:
 	return true
 
 
-func _draw_ground() -> void:
-	# Ground, under the chunks: snow cover with the winter weight (on this
-	# light ground other seasonal palettes turned it brown, so only snow).
-	# godot-18: the viewport's clear colour, not a full-screen rectangle - one less layer to fill every frame.
-	# The world's ambient multiply (CanvasModulate) never reaches the clear
-	# colour, so the night is applied here: snow-white open ground glowed in the dark.
-	var ground := Color(0.27, 0.33, 0.25).lerp(Color8(230, 236, 240), clampf(season[0], 0.0, 1.0))
-	RenderingServer.set_default_clear_color(ground * _ambient)
-
-
-## The underground view: below
-## ground, a dark fill over the surface map and the current level's roads;
-## on the surface, the covered (level 0) roads.
-func _draw_underground() -> void:
-	if map_level != 0:
-		_underground.draw_rect(Rect2(-100000, -100000, 200000, 200000), Color8(34, 34, 38))
-	for chunk in _chunks.values():
-		for road in chunk._data.get("level_roads", []):
-			if road[0].any(func(level): return int(level) == map_level):  # JSON numbers are floats
-				_underground.draw_polyline(chunk._points(road[1]), MapChunk.Detail._rgb(road[3]), maxf(1.0 / px_per_m, 2.0 * float(road[2])))
-
-
 ## The taxi's map level (state player.map_level): the underground view.
 func set_map_level(level: int) -> void:
 	if level == map_level:
 		return
 	map_level = level
-	_underground.queue_redraw()
-	if _pool_group != null:  # no street lights below ground
-		_pool_group.visible = lights_on and map_level == 0
-		_show_floods()
+	_layer_3d().set_map_level(level)
+	_refresh_knocked_posts()
 
 
 ## The flashing speed camera, to the chunks (only theirs redraw).

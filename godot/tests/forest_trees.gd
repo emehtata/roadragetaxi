@@ -90,14 +90,15 @@ func forest_population(chunk: Node) -> int:
 
 func wait_for_forest(chunk: Node) -> void:
 	for frame in 180:
+		MapChunk.drain_ready_meshes(4000)
 		await process_frame
 		if chunk._forest_look == [chunk._season, chunk._trees_leafless, chunk._forest_detail_cell] and chunk._forest_task < 0 and forest_population(chunk) == chunk._forest_rows.size(): return
 
 
 func test_reported_forest_pipeline() -> void:
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/reported_forest.json"))
-	var flags := [MapChunk.outdoor_3d, MapChunk.buildings_3d, MapChunk.build_async]
-	MapChunk.outdoor_3d = true; MapChunk.buildings_3d = true; MapChunk.build_async = false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async = false
 	var map := preload("res://map_layer.gd").new()
 	root.add_child(map)
 	var origin := Vector2(fixture.origin[0], fixture.origin[1])
@@ -155,7 +156,7 @@ func test_reported_forest_pipeline() -> void:
 		check(positions.any(func(old): return world.distance_to(Vector2(old[0].x+origin.x,origin.y-old[0].y))<.01),"origin replacement keeps world-space tree placements")
 	map.free()
 	await process_frame
-	MapChunk.outdoor_3d=flags[0];MapChunk.buildings_3d=flags[1];MapChunk.build_async=flags[2]
+	MapChunk.build_async=was_async
 
 
 func check_glb_subset(chunk: Node) -> void:

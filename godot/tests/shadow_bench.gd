@@ -14,7 +14,6 @@ const SIDE := 55  # SIDE x SIDE buildings ~ the 3 000 of a central Oulu view
 
 func _initialize() -> void:
 	MapChunk.build_async = false
-	MapChunk.buildings_3d = true
 	var args := OS.get_cmdline_user_args()
 	var blocks := int(args[0]) if args.size() > 0 else 6
 	var frames := int(args[1]) if args.size() > 1 else 90

@@ -10,7 +10,6 @@ var failed := false
 
 
 func _initialize() -> void:
-	B3.use_shaded()
 	var layer = B3.new()
 	root.add_child(layer)
 	await process_frame  # _ready runs once the tree is up
@@ -40,7 +39,7 @@ func place_top_down(layer, centre: Vector2, view_m: float) -> void:
 
 
 func test_single_world(layer) -> void:
-	check(layer._view == root and layer._sprite == null and layer._shadow_view == null, "the gameplay viewport draws the world: no composite or shadow view")
+	check(layer._view == root, "the gameplay viewport draws the world")
 	check(layer._world is Node3D and layer._camera.get_viewport() == root and layer._camera.current, "one Node3D world, one active Camera3D in the gameplay viewport")
 	var views := root.find_children("*", "SubViewport", true, false)
 	check(views.is_empty(), "no SubViewport anywhere in the world")

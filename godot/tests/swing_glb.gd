@@ -67,8 +67,8 @@ func test_swing_placement_and_lifecycle() -> void:
 			check(absf(part.normals[i].length()-1.0)<0.001, "terrain-adjusted normals remain normalized")
 			var tangent := Vector3(part.tangents[i*4],part.tangents[i*4+1],part.tangents[i*4+2])
 			check(absf(tangent.dot(part.normals[i]))<0.01,"terrain-adjusted tangent stays perpendicular to normal")
-	var flags := [Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map := Map.new(); root.add_child(map)
 	var message := {"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"swing",0.73],[35.0,25.0,"swing",0.0]]}
 	var first := []
@@ -91,7 +91,7 @@ func test_swing_placement_and_lifecycle() -> void:
 		if action=="add":first=faces
 		else:check(first==faces,"replacement/reload neither duplicates nor loses triangles")
 	map.free()
-	Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	Chunk.build_async=was_async
 
 func test_swing_source_and_credits() -> void:
 	check(ResourceLoader.exists("res://assets/props/swing_set.glb"), "Swing Set asset is shipped")

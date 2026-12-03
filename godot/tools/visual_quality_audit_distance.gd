@@ -8,7 +8,6 @@ class AuditHost extends Node:
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var fixture=JSON.parse_string(FileAccess.get_file_as_string(args[0]))
-	B3.use_shaded()
 	viewport=SubViewport.new(); viewport.size=Vector2i(640,480); viewport.own_world_3d=true
 	viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
 	camera=Camera3D.new(); camera.fov=Modes.FOV; camera.near=.05; camera.far=2000; viewport.add_child(camera); camera.current=true

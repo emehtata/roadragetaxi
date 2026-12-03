@@ -36,8 +36,6 @@ func run() -> void:
 	var shader := FileAccess.get_file_as_string("res://sky_clouds.gdshader")
 	check("star_map_0" in shader and "map_to_stars" in shader and "AT_CUBEMAP_PASS" in shader,"actual sky shader samples oriented catalog behind clouds without radiance stars")
 	var B3=load("res://buildings_3d.gd")
-	var old_opaque: bool=B3.opaque
-	B3.opaque=true
 	var layer=B3.new()
 	root.add_child(layer)
 	var state: Dictionary={"supported":true,"basis":[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],"utc":"2026-01-01T00:00:00Z"}
@@ -53,6 +51,5 @@ func run() -> void:
 	check(layer.star_state.utc==state.utc and layer.star_visibility==0,"time jumps replace cached state and hide daytime stars")
 	check(is_same(source,material.get_shader_parameter("star_map_0")) and layer.get_child_count()==children,"time/pollution updates create no per-star resources or nodes")
 	layer.free()
-	B3.opaque=old_opaque
 	print("STAR_SKY failures=",failures)
 	quit(1 if failures else 0)

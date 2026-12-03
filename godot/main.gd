@@ -11,7 +11,6 @@ extends Node2D
 
 const COMMAND_INTERVAL_S := 0.05  # input -> simulation at 20 Hz, independent of the frame rate
 
-const NightLayer := preload("res://night_layer.gd")
 const Perf := preload("res://perf.gd")
 const MapChunk := preload("res://map_chunk.gd")
 const Hud := preload("res://hud.gd")
@@ -35,7 +34,6 @@ var car_stereos := CarAudio.new()  # rrt-019: NPC cars booming electro pop
 @onready var phone: Phone = $Ui/Phone
 @onready var instruments: Control = $Ui/Instruments
 @onready var nav_overlay: Control = $Ui/NavOverlay
-@onready var night: Node2D = $NightLayer
 @onready var labels: Control = $Ui/Labels
 @onready var flash: ColorRect = $Sky/Flash
 
@@ -110,6 +108,7 @@ var _visual_test: Node = null  # --visual-test (visual_test.gd)
 var _screenshot_resize := Vector2i.ZERO  # --screenshot-resize WxH: the window resized 3 s before the shot (a live resize)
 var _screenshot_steer := 0.0  # --screenshot-steer: -1 full left .. 1 full right while the screenshot drive runs
 var _report := {}
+var _selftest_finishing := false
 var _fps_samples: Array = []
 var _max_camera_lag_px := 0.0
 var _motion: Array = []  # selftest, while driving: [raw dt, godot delta, render dt, camera step m]
@@ -181,7 +180,6 @@ func _ready() -> void:
 	Buildings3DScript.world_camera = camera
 	add_child(nightclubs)
 	add_child(car_stereos)
-	MapChunk.buildings_3d = true
 	MapChunk.forest_canopy = graphics.get("forest_canopy", true)  # like the buildings: for the whole session
 	_apply_language()
 	_build_help()
@@ -225,13 +223,6 @@ func _ready() -> void:
 	entities.covered = map_layer.covered  # headlights under a higher road
 	labels.map_layer = map_layer
 	var args := OS.get_cmdline_user_args()
-	if MapChunk.wants_3d():
-		MapChunk.outdoor_3d = true
-		preload("res://buildings_3d.gd").use_shaded()
-	if "--rtx" in args:
-		MapChunk.outdoor_3d = true
-		MapChunk.buildings_3d = true
-		preload("res://buildings_3d.gd").use_shaded()
 	for i in args.size():
 		match args[i]:
 			"--host":
@@ -352,9 +343,8 @@ func _apply_graphics() -> void:
 	weather.ripples_enabled = graphics.get("water_ripples", true)
 	weather.splashes_enabled = graphics.get("splashes", true)
 	entities.smoke_enabled = graphics.get("vehicle_smoke", true)
-	for effect in [[weather.precipitation, "precipitation"], [weather.ripples, "water_ripples"], [weather.splash_node, "splashes"]]:
-		if not graphics.get(effect[1], true):
-			effect[0].hide()
+	if not graphics.get("precipitation", true):
+		weather.precipitation.hide()
 	entities.queue_redraw()
 	if not graphics.get("lightning_flashes", true):
 		flash.hide()
@@ -778,7 +768,7 @@ func _build_windshield() -> void:
 
 
 func _set_windshield(on: bool, walking := false) -> void:
-	if on and (not MapChunk.outdoor_3d or (entities.player_body().is_empty() and not walking)):
+	if on and (entities.player_body().is_empty() and not walking):
 		return
 	binoculars.reset()  # a camera or taxi change never carries the optical zoom over
 	var chase := on and camera_modes.mode == CameraModes.Mode.THIRD
@@ -998,9 +988,12 @@ func _process(delta: float) -> void:
 			print("screenshot saved: ", _screenshot_path)
 			get_tree().quit()
 	camera.position = entities.player_position() + _camera_lead(delta)
-	if map_layer.buildings_3d != null:  # 2D view: no 3D camera
-		map_layer.buildings_3d.ground_elevation = map_layer.deck_height(entities.player_position(), 0)
-	if not walk_eye and not _windshield.visible and camera_modes.mode != CameraModes.Mode.TOP and not state.get("on_foot", true):
+	var map_level := int(state.get("player", {}).get("map_level", 0))
+	if map_layer.buildings_3d != null:  # the map camera follows the authoritative road level
+		map_layer.buildings_3d.ground_elevation = map_layer.deck_height(entities.player_position(), map_level)
+	if map_level != 0 and _windshield.visible:
+		_set_windshield(false)  # underground stays top-down; the 3D world selects that level's roads
+	if map_level == 0 and not walk_eye and not _windshield.visible and camera_modes.mode != CameraModes.Mode.TOP and not state.get("on_foot", true):
 		_set_windshield(true)  # 1/3 at the wheel (2D view, underground: stays top-down)
 	if walk_eye:
 		if not state.get("on_foot", false):
@@ -1051,8 +1044,13 @@ func _process(delta: float) -> void:
 	nav_overlay.show_route = phone.is_open and phone.busy
 	entities.show_route = nav_overlay.show_route
 	if map_layer.buildings_3d != null:  # the route on the road, in every camera but the on-foot eye
+		var route_layers: PackedInt32Array = entities.route_layers
+		if map_level < 0:  # protocol layers are OSM bridge offsets; place that route on the active logical level
+			route_layers = PackedInt32Array()
+			for layer in entities.route_layers:
+				route_layers.append(map_level + maxi(layer, 0))
 		map_layer.buildings_3d.route_3d.show_route(entities._route_source, entities.route_for(state) if not walk_eye else PackedVector2Array(),
-			entities.route_layers, map_layer.deck_height, map_layer.chunk_count(), entities.route_tint(entities.ambient))
+			route_layers, map_layer.deck_height, map_layer.chunk_count(), entities.route_tint(entities.ambient))
 	if _selftest and _selftest_start != Vector2.INF and _selftest_time > 0.5:
 		var raw: float = entities.now()
 		var render: float = entities.buffer._clock_time
@@ -1162,7 +1160,6 @@ func _present(state: Dictionary) -> void:
 	var altitude := Daylight.altitude(state) if is_nan(override_altitude) else override_altitude
 	var cloud := Daylight.cloud_cover(state) if is_nan(override_cloud) else override_cloud
 	var sky_color := Daylight.sky_color(altitude, cloud)
-	MapChunk.WATER_MATERIAL.set_shader_parameter("sky_color", sky_color)
 	if map_layer.buildings_3d:
 		map_layer.buildings_3d.set_sky_color(sky_color)
 		map_layer.buildings_3d.set_cloud_cover(cloud)
@@ -1175,11 +1172,8 @@ func _present(state: Dictionary) -> void:
 		map_layer.buildings_3d.precip_kind = falling if surface and weather.precipitation_enabled else ""
 		map_layer.buildings_3d.precip_intensity = 1.0 if state.get("weather") is Dictionary and state["weather"].get("is_thunderstorm", false) else 0.7
 	weather.precipitation_3d = map_layer.buildings_3d != null
-	MapChunk.WATER_MATERIAL.set_shader_parameter("wind", water_wind)
-	MapChunk.SHORE_MATERIAL.set_shader_parameter("wind", water_wind)
-	if MapChunk.outdoor_3d:  # step 6: the 3D water's waves, as rough as the 2D water's
-		for material in Buildings3DScript.road_materials():
-			material.set_shader_parameter("wind", water_wind)
+	for material in Buildings3DScript.road_materials():
+		material.set_shader_parameter("wind", water_wind)
 	var moon_altitude := Daylight.moon_value(state, "moon_altitude_deg", -90.0)
 	var moon_strength := Daylight.moonlight(altitude, moon_altitude,
 		Daylight.moon_value(state, "moon_illumination", 0.0), cloud)
@@ -1225,21 +1219,16 @@ func _present(state: Dictionary) -> void:
 	moon_grey.environment.adjustment_saturation = 1.0 - grey
 	entities.ambient = ambient
 	holidays.ambient = ambient
-	night.ambient = ambient
 	entities.reflectors_on = typeof(calendar) == TYPE_DICTIONARY and calendar.get("sun_altitude_deg", 90.0) < -7.5
 	var night_started := Time.get_ticks_usec()
 	entities.light_level = lights
-	if MapChunk.outdoor_3d:  # rtx-scene-readiness step 5: vehicles ride their bridge decks
-		entities.deck_height = map_layer.deck_height
-		entities.rail_height = map_layer.rail_height
-		entities.wildlife = wildlife
-	if MapChunk.outdoor_3d and map_layer.buildings_3d != null:  # rtx-scene-readiness step 4: the scene's own lights, no 2D beams
+	entities.deck_height = map_layer.deck_height
+	entities.rail_height = map_layer.rail_height
+	entities.wildlife = wildlife
+	if map_layer.buildings_3d != null:
 		map_layer.update_lights_3d(view, lights)
 		map_layer.buildings_3d.set_headlights(lights, entities.headlight_sources() if lights > 0.01 else [])
-		night.show_lights(lights, view, [])
-	else:
-		night.show_lights(lights, view, entities.headlight_beams() if lights > 0.01 else [])
-	Perf.add("night_beams", Time.get_ticks_usec() - night_started)
+	Perf.add("world_lights", Time.get_ticks_usec() - night_started)
 	var lightning: float = entities.lightning_now() if graphics.get("lightning_flashes", true) else 0.0
 	if not is_equal_approx(flash.color.a, lightning):
 		flash.color.a = lightning
@@ -1865,18 +1854,24 @@ func _apply_bench_hide() -> void:
 		match name:
 			"labels": labels.visible = false
 			"precipitation": weather.precipitation.visible = false  # godot-final-06 attribution
-			"ripples": weather.ripples.visible = false
-			"buildings": map_layer._buildings.visible = false
+			"ripples": weather.ripples_enabled = false
+			"buildings":
+				for node in map_layer.buildings_3d._world.get_children():
+					if node is MeshInstance3D and node.material_override == Buildings3DScript._shared["material"]:
+						node.visible = false
 			"meshes3d": if map_layer.buildings_3d:  # the 3D pass with nothing to draw: its fixed cost
 				for node in map_layer.buildings_3d._world.get_children():
 					if node is MeshInstance3D:
 						node.visible = false
 			"buildings3d": if map_layer.buildings_3d:
 				map_layer.buildings_3d._world.visible = false
-			"night": night.visible = false
-			"pools": map_layer._pool_group.visible = false
+			"night": map_layer.buildings_3d.set_headlights(0.0, [])
+			"pools": map_layer.buildings_3d.set_area_lights(0.0, [], [], [])
 			"entities": entities.visible = false
-			"ground": map_layer._ground.visible = false
+			"ground":
+				for node in map_layer.buildings_3d._world.get_children():
+					if node is MeshInstance3D and node.material_override is ShaderMaterial and node.material_override.shader in [Buildings3DScript._shared["ground"].shader, Buildings3DScript._shared["road"].shader]:
+						node.visible = false
 			"ui": $Ui.visible = false
 			"wildlife": wildlife.visible = false
 			_:
@@ -2022,5 +2017,25 @@ func _motion_stats() -> Dictionary:
 
 
 func _finish(report: Dictionary) -> void:
+	if _selftest_finishing:
+		return
+	_selftest_finishing = true
 	print("SELFTEST ", JSON.stringify(report))
+	await sim.close_connection()
+	await _settle_chunk_workers(10.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit(0 if report.get("ok", false) else 1)
+
+
+func _settle_chunk_workers(timeout_s: float) -> void:
+	var deadline := Time.get_ticks_msec() + int(timeout_s * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		var pending := false
+		for chunk in map_layer._chunks.values():
+			if chunk._building_task >= 0 or chunk._forest_task >= 0 or chunk._lamp_task >= 0:
+				pending = true
+				break
+		if not pending:
+			return
+		await get_tree().process_frame

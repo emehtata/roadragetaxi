@@ -51,3 +51,42 @@ def test_removed_game_flags_exit_before_server_launch(tmp_path):
         assert "Unsupported option" in result.stdout + result.stderr
         assert "make run" in result.stdout + result.stderr
         assert "cities from the simulation" not in result.stdout + result.stderr
+
+
+def test_world_renderer_has_no_canvas_composite():
+    renderer = (ROOT / "godot/buildings_3d.gd").read_text(encoding="utf-8")
+    for legacy in ["SubViewport.new()", "Sprite2D.new()", "make_shadow_ground", "_shadow_view"]:
+        assert legacy not in renderer
+    assert not (ROOT / "godot/shadow_ground.gdshader").exists()
+
+
+def test_no_legacy_world_activation():
+    chunk = (ROOT / "godot/map_chunk.gd").read_text(encoding="utf-8")
+    assert not re.search(r"static (?:var|func) (?:outdoor_3d|buildings_3d|default_3d|wants_3d)\b", chunk)
+    for path in (ROOT / "godot").rglob("*.gd"):
+        assert not re.search(r"\b(?:MapChunk|MapChunkScript|Chunk)\.(?:outdoor_3d|buildings_3d|default_3d|wants_3d)\b",
+                             path.read_text(encoding="utf-8")), path
+        assert not re.search(r"\b(?:B3|Buildings3D)\.(?:opaque|use_shaded)\b",
+                             path.read_text(encoding="utf-8")), path
+    assert not (ROOT / "godot/night_layer.gd").exists()
+    renderer = (ROOT / "godot/buildings_3d.gd").read_text(encoding="utf-8")
+    assert not re.search(r"static var opaque\b", renderer)
+    assert "static func use_shaded(" not in renderer
+    wildlife = (ROOT / "godot/wildlife.gd").read_text(encoding="utf-8")
+    assert "func _draw_animal(" not in wildlife
+    detail = (ROOT / "godot/chunk_detail.gd").read_text(encoding="utf-8")
+    assert "func draw_areas(" not in detail
+    holiday = (ROOT / "godot/holiday_layer.gd").read_text(encoding="utf-8")
+    assert "func _draw_flag(" not in holiday
+    assert "decorations = Node2D.new()" not in holiday
+    weather = (ROOT / "godot/weather_layer.gd").read_text(encoding="utf-8")
+    assert "_ripple_points" not in weather
+    assert "ripples = Node2D.new()" not in weather
+    entities = (ROOT / "godot/entity_layer.gd").read_text(encoding="utf-8")
+    assert "func _trailer_body(" not in entities
+    assert "node.draw.connect(_draw_trail" not in entities
+    for fallback in ["func _car_body_2d(", "func _draw_people(", "func _train_car("]:
+        assert fallback not in entities
+    assert "func _draw()" not in entities
+    for allocation in ["_people = Node2D.new()", "_cars = Node2D.new()", "_trains = Node2D.new()", "_ferries = Node2D.new()"]:
+        assert allocation not in entities

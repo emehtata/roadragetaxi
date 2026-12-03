@@ -60,7 +60,7 @@ func test_car_fit_heading_ground_and_attachments()->void:
 		if v.y>1:bottom=minf(bottom,v.y)
 	check(absf(bottom-B3.COZY_CARS.saloon.height*B3.model_scale("saloon",4.6,1.8).x)<0.001,"taxi sign contacts actual roof")
 func test_live_material_states_and_pool_reuse()->void:
-	B3.use_shaded();var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
+	var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
 	var tilt:=Vector2(0.12,-0.08);var shape:Array=E.CAR_SHAPES[0];var reused:Node3D
 	for bits:int in [0,B3.LAMPS_ON,B3.LAMPS_ON|B3.LAMPS_BRAKE,B3.LAMPS_REVERSE|B3.LAMPS_LEFT,B3.LAMPS_RIGHT]:
 		renderer.begin_cars();renderer.car(Vector2(2,3),0.73,4.6,1.8,Color.YELLOW,shape,2,bits,13,tilt);renderer.car(Vector2(8,3),0.73,4.6,1.8,Color.RED,shape,0,0)

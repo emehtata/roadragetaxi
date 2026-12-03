@@ -57,8 +57,8 @@ func test_climbing_frame_placement_and_lifecycle() -> void:
 		for i in a.verts.size(): error = maxf(error, (placement * a.verts[i]).distance_to(b.verts[i]))
 		check(error < 0.00002, "row angle, translation and DEM placement match")
 	check(not built.deck.is_empty(), "unrelated bench keeps original geometry")
-	var flags := [Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map := Map.new(); root.add_child(map)
 	var message := {"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"climbing_frame",0.73],[35.0,25.0,"swing",0.0],[45.0,25.0,"slide",0.0],[55.0,25.0,"climbing_frame",0.0],[65.0,25.0,"spring_rider",0.0]]}
 	var first := []
@@ -82,7 +82,7 @@ func test_climbing_frame_placement_and_lifecycle() -> void:
 		if action=="add":first=faces
 		else:check(first==faces,"replacement/reload neither duplicates nor loses triangles")
 	map.free()
-	Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	Chunk.build_async=was_async
 
 func test_climbing_frame_source_and_credits() -> void:
 	check(ResourceLoader.exists("res://assets/props/climbing_frame.glb"), "Climbing Frame asset is shipped")

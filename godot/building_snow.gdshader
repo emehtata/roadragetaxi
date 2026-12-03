@@ -11,13 +11,13 @@ uniform vec4 snow_color : source_color = vec4(0.84314, 0.87843, 0.90980, 1.0);
 // Oulu's Valkea talo: a window in every ~3 m bay of every floor, about half
 // the storey tall; a shop's ground floor glazed nearly bay to bay (category
 // 2); houses wider bays, every other floor. A share lit at night.
-uniform vec4 window_color : source_color = vec4(0.22745, 0.31373, 0.36863, 1.0);  // buildings_25d.WINDOW
+uniform vec4 window_color : source_color = vec4(0.22745, 0.31373, 0.36863, 1.0);  // building_style.WINDOW
 uniform vec4 storefront_color : source_color = vec4(0.32941, 0.41569, 0.47843, 1.0);  // .STOREFRONT
 uniform vec4 lit_color : source_color = vec4(1.0, 0.87059, 0.55686, 1.0);  // buildings_3d.WINDOW_LIT_NIGHT
 uniform float lit_level : hint_range(0.0, 1.0) = 0.0;  // Daylight.artificial: 0 by day, 1 at night
 uniform float independence_candles = 0.0;  // 1 on 6 December 18-24 (holiday_events.independence_candles)
 uniform float decorations = 0.0;  // 1 from the first Advent to Epiphany (holiday_events.window_decorations)
-uniform vec3 lit_probability = vec3(0.12, 0.08, 0.03);  // other / house / storefront (buildings_25d.LIT_PROBABILITY)
+uniform vec3 lit_probability = vec3(0.12, 0.08, 0.03);  // other / house / storefront (building_style.LIT_PROBABILITY)
 
 varying flat vec4 wall;  // flat: interpolation noise in the seed, amplified by the hash, speckled the lit windows
 

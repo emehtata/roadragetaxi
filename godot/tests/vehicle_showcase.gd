@@ -14,7 +14,6 @@ func capture() -> void:
 	var close := group == "close"
 	var coach := group.begins_with("coach_")  # the coaches side on, about 20 deg up: their +y (right) or -y face
 	root.size = Vector2i(1400, 800)
-	B3.use_shaded()
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 32.0 if coach else 5.5 if close else 9.0 if group == "bikes" else 60.0 if group == "transit" else 32.0 if group == "trains" else 24.0 if group == "commercial" else 18.0

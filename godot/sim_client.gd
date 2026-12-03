@@ -18,6 +18,7 @@ var host := "127.0.0.1"
 var port := 8765
 var player_id := "local_player"  # the world message says which player this client is
 var connected := false
+var _closing := false
 var parse_usec := 0  # time spent decoding the last message (performance readout)
 var save_error_count := 0
 var save_count := -1  # the server's saves written (state "save_count"): a save request's acknowledgement
@@ -37,6 +38,8 @@ const MapChunk := preload("res://map_chunk.gd")
 
 
 func _process(delta: float) -> void:
+	if _closing:
+		return
 	_peer.poll()
 	var status := _peer.get_status()
 	if status == StreamPeerTCP.STATUS_CONNECTED:
@@ -146,6 +149,30 @@ func _drain_lines() -> void:
 ## server, and reconnects a second later.
 func drop_connection() -> void:
 	_peer.disconnect_from_host()
+	connected = false
+
+
+## Close the server socket before a bounded selftest exits. StreamPeerTCP's
+## destructor is not a reliable substitute on Windows after a live exchange.
+func close_connection() -> void:
+	_closing = true
+	if _peer.get_status() == StreamPeerTCP.STATUS_CONNECTED:
+		_peer.disconnect_from_host()
+	for i in 30:  # let the peer finish its close handshake before the scene tree is destroyed
+		_peer.poll()
+		if _peer.get_status() == StreamPeerTCP.STATUS_NONE:
+			break
+		await get_tree().process_frame
+	# Chunk parsing runs in WorkerThreadPool lambdas that capture this client.
+	# Finish them and invalidate their deferred callbacks before quitting; Godot
+	# 4.7.2 can access-violate during shutdown if a captured lambda is still live.
+	for task in _parsing.values():
+		WorkerThreadPool.wait_for_task_completion(task)
+	_parsing.clear()
+	_chunk_generations.clear()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	connected = false
 
 
 ## A player command: the simulation validates and applies it.

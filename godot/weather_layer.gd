@@ -7,10 +7,9 @@
 ## - the splash rings, at most 40
 ## - whether the taxi was in a puddle last frame
 ##
-## It draws into three canvas items, one batched submission per primitive:
-## - precipitation: screen space, in the Sky layer above the lightning flash
-## - ripples: world space, with the puddles (z 5)
-## - splashes: world space, above the vehicles (z 11)
+## Screen precipitation stays a UI overlay for isolated previews. Gameplay
+## precipitation is 3D; ripple/splash/mud batches refresh explicitly in update(),
+## with depth testing and no world canvas nodes or draw callbacks.
 extends Node
 const Buildings3D := preload("res://buildings_3d.gd")
 
@@ -28,7 +27,6 @@ const RIPPLE_CYCLE_S := 2.4
 const RIPPLE_DURATION_S := 1.0
 const RIPPLE_COLOR := Color8(190, 202, 218)
 const RIPPLE_MAX_ALPHA := 150.0 / 255.0  # 70 was invisible in play with 1 px rings
-const RING_WIDTH_PX := 2.0
 const SPLASH_LIFETIME_S := 0.5
 const SPLASH_MIN_SPEED_MPS := 1.0
 const SPLASH_POOL_MAX := 40
@@ -50,11 +48,9 @@ var was_in_puddle := false
 var draw_calls := 0  # submissions in the last drawn frame (precipitation + ripples + splashes)
 var map_layer: Node2D
 var precipitation: Control
-var ripples: Node2D
-var splash_node: Node2D
+var ripples_active := false
+var splashes_active := false
 var _rng := RandomNumberGenerator.new()
-var _ripple_points := PackedVector2Array()
-var _ripple_colors := PackedColorArray()
 var precipitation_enabled := true
 var precipitation_3d := false  # the 3D view draws the drops (precipitation_3d.gd): no 2D overlay
 var ripples_enabled := true
@@ -70,7 +66,7 @@ func _init() -> void:
 		particles[i * 3 + 2] = _rng.randf_range(SPEED_VARIATION.x, SPEED_VARIATION.y)
 
 
-## main.gd, once: where the three canvas items go.
+## main.gd, once: the optional screen overlay and the shared-world data source.
 func setup(sky: CanvasLayer, world: Node2D) -> void:
 	map_layer = world
 	precipitation = Control.new()
@@ -79,16 +75,6 @@ func setup(sky: CanvasLayer, world: Node2D) -> void:
 	precipitation.visible = false
 	precipitation.draw.connect(_draw_precipitation)
 	sky.add_child(precipitation)  # after the lightning flash: rain is drawn over it
-	ripples = Node2D.new()
-	ripples.z_index = 5
-	ripples.visible = false
-	ripples.draw.connect(_draw_ripples)
-	world.add_child(ripples)
-	splash_node = Node2D.new()
-	splash_node.z_index = 11
-	splash_node.visible = false
-	splash_node.draw.connect(_draw_splashes)
-	world.add_child(splash_node)
 
 
 static func falling(state: Dictionary) -> String:
@@ -122,12 +108,11 @@ func update(delta: float, state: Dictionary, taxi: Vector2, underground: bool) -
 		if precipitation.visible:
 			precipitation.queue_redraw()
 	var wetness := float(state.get("weather", {}).get("wetness", 0.0)) if state.get("weather") is Dictionary else 0.0
-	if ripples != null:
-		ripples.visible = ripples_enabled and kind != "" and wetness > 0.0  # ambient ripples only while it falls
-		if ripples.visible:
-			ripples.queue_redraw()
-		elif _fx("ripples") != null:
-			_fx("ripples").commit()
+	ripples_active = ripples_enabled and kind != "" and wetness > 0.0
+	if ripples_active:
+		_draw_ripples()
+	elif _fx("ripples") != null:
+		_fx("ripples").commit()
 	var player: Dictionary = state.get("player", {}) if state.get("player") is Dictionary else {}
 	var speed := absf(float(player.get("speed", 0.0)))
 	var probe := maxf(float(player.get("length_m", 4.4)), float(player.get("width_m", 1.8))) * 0.5
@@ -140,12 +125,11 @@ func update(delta: float, state: Dictionary, taxi: Vector2, underground: bool) -
 	if not splashes_enabled:
 		splashes.clear()
 	age_splashes(delta)
-	if splash_node != null:
-		splash_node.visible = not splashes.is_empty() or not mud.is_empty()
-		if splash_node.visible:
-			splash_node.queue_redraw()
-		elif _fx("splashes") != null:
-			_fx("splashes").commit()
+	splashes_active = not splashes.is_empty() or not mud.is_empty()
+	if splashes_active:
+		_draw_splashes()
+	elif _fx("splashes") != null:
+		_fx("splashes").commit()
 	Perf.add("weather", Time.get_ticks_usec() - started)
 
 
@@ -246,9 +230,9 @@ static func ripple(spot: Dictionary, wetness: float, now: float) -> Array:
 
 func _draw_ripples() -> void:
 	var started := Time.get_ticks_usec()
-	_ripple_points.clear()
-	_ripple_colors.clear()
 	var fx = _fx("ripples")
+	if fx == null:
+		return
 	var view := _view()
 	for chunk in map_layer._chunks.values():
 		if not chunk._bounds_rect.intersects(view):
@@ -260,11 +244,7 @@ func _draw_ripples() -> void:
 				var ring := ripple(spot, chunk._wetness, clock)
 				if not ring.is_empty():
 					_ring(spot["at"], ring[0], Color(RIPPLE_COLOR, ring[1]), fx)
-	if fx != null:
-		fx.commit()
-	elif not _ripple_points.is_empty():
-		ripples.draw_multiline_colors(_ripple_points, _ripple_colors, RING_WIDTH_PX / map_layer.px_per_m)
-		draw_calls += 1
+	fx.commit()
 	Perf.add("weather_draw_ripples", Time.get_ticks_usec() - started)
 
 
@@ -302,16 +282,13 @@ static func splash_ring(splash: Array) -> Array:
 
 
 func _draw_splashes() -> void:
-	_ripple_points.clear()
-	_ripple_colors.clear()
 	var fx = _fx("splashes")
+	if fx == null:
+		return
 	for splash in splashes:
 		var ring := splash_ring(splash)
 		if ring[1] > 0.0:
 			_ring(splash[0], ring[0], Color(SPLASH_COLOR, ring[1]), fx)
-	if fx == null and not _ripple_points.is_empty():
-		splash_node.draw_multiline_colors(_ripple_points, _ripple_colors, RING_WIDTH_PX / map_layer.px_per_m)
-		draw_calls += 1
 
 	for clump in mud:
 		var progress: float = clump[2] / MUD_LIFETIME_S
@@ -319,18 +296,14 @@ func _draw_splashes() -> void:
 		var sand: bool = clump[4]
 		var size: float = clump[3] * (1.0 + 2.0 * progress if sand else 1.0)
 		var color := Color(0.78, 0.67, 0.43, 0.75 * (1.0 - progress)) if sand else Color(0.32, 0.19, 0.08, 1.0 - progress)
-		if fx != null:  # a clump in the air: it flies up and falls (the 2D offset was the same arc in height)
-			fx.disc(Vector3(at.x, _ground(clump[0]) + 2.6 * progress * (1.0 - progress) + 0.1, clump[0].y), maxf(0.12, size * 0.5), color, 8)
-		else:
-			splash_node.draw_circle(at, maxf(1.5 / map_layer.px_per_m, size), color)
+		fx.disc(Vector3(at.x, _ground(clump[0]) + 2.6 * progress * (1.0 - progress) + 0.1, clump[0].y), maxf(0.12, size * 0.5), color, 8)
 		draw_calls += 1
-	if fx != null:
-		fx.commit()
+	fx.commit()
 
 
-## The shared world's effect batch `name` (cleared), or null in the legacy canvas view.
+## The shared world's effect batch (cleared), or null before a world exists.
 func _fx(batch: String) -> Node:
-	if not Buildings3D.opaque or Buildings3D.current == null:
+	if Buildings3D.current == null:
 		return null
 	var fx: Node = Buildings3D.current.fx(batch)
 	fx.clear()
@@ -341,17 +314,11 @@ func _ground(at: Vector2) -> float:
 	return float(map_layer.deck_height(at, 0)) if map_layer != null and map_layer.has_method("deck_height") else 0.0
 
 
-func _ring(at: Vector2, radius: float, color: Color, fx: Node = null) -> void:
-	if fx != null:
-		fx.ring(Vector3(at.x, _ground(at) + 0.06, at.y), radius, 0.1, color, RING_SEGMENTS)
-		return
-	for i in RING_SEGMENTS:
-		_ripple_points.append(at + Vector2.from_angle(TAU * i / RING_SEGMENTS) * radius)
-		_ripple_points.append(at + Vector2.from_angle(TAU * (i + 1) / RING_SEGMENTS) * radius)
-		_ripple_colors.append(color)
+func _ring(at: Vector2, radius: float, color: Color, fx: Node) -> void:
+	fx.ring(Vector3(at.x, _ground(at) + 0.06, at.y), radius, 0.1, color, RING_SEGMENTS)
 
 
 ## The camera's view in layer coordinates (+ 30 m), for the ripple culling.
 func _view() -> Rect2:
-	var viewport := ripples.get_viewport()
+	var viewport := map_layer.get_viewport()
 	return Buildings3D.view_rect(viewport.get_visible_rect().size).grow(30.0)

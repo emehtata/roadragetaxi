@@ -255,12 +255,7 @@ def capture(data):
         command += ["--",visual_test._host_path(fixture,godot),visual_test._host_path(scratch,godot)]
         with (OUT/"capture.log").open("w") as log:
             subprocess.run(command,cwd=REPO,stdout=log,stderr=subprocess.STDOUT,timeout=1200,check=True)
-        canvas_command=list(command)
-        canvas_command[canvas_command.index("res://tools/visual_quality_audit.gd")]="res://tools/visual_quality_audit_canvas.gd"
-        with (OUT/"canvas-capture.log").open("w") as log:
-            subprocess.run(canvas_command,cwd=REPO,stdout=log,stderr=subprocess.STDOUT,timeout=240,check=True)
         compose(data,scratch)
-        compose_canvas(data,scratch)
     return data
 
 
@@ -291,31 +286,6 @@ def compose(data,scratch):
                     a["evidence"].append(dict(file=filename,row=y+1,angles=ANGLES,condition=condition,ready=True))
                     a["status"]="partially inspected"
                     a["reason"]="Eight isolated angles rendered at close distance; pending human image review and gameplay/distance coverage."
-
-
-def compose_canvas(data,scratch):
-    from PIL import Image, ImageDraw
-    result=json.loads((scratch/"canvas-results.json").read_text())
-    (OUT/"canvas-manifest.json").write_text(json.dumps(result,indent=2)+"\n")
-    assets={a["id"]:a for a in data["assets"]}
-    rows={}
-    for r in result["captures"]:
-        if r["ready"]: rows.setdefault(r["asset"],[]).append(r)
-    selected=list(rows)
-    for start in range(0,len(selected),3):
-        ids=selected[start:start+3]
-        sheet=Image.new("RGB",(1600,len(ids)*630),"#16212c")
-        draw=ImageDraw.Draw(sheet)
-        filename=f"canvas_{start//3+1:02}_normal-close.png"
-        for y,id_ in enumerate(ids):
-            a=assets[id_]
-            for x,r in enumerate(rows[id_]):
-                with Image.open(scratch/r["file"]) as img: sheet.paste(img,(800*x,630*y+30))
-                draw.text((800*x+8,630*y+8),f"{id_} {a['name']} | {r['angle']}",fill="white")
-            a["evidence"].append(dict(file=filename,row=y+1,angles=[r["angle"] for r in rows[id_]],condition="canvas fixed palette",ready=True))
-            a["status"]="partially inspected"
-            a["reason"]="Production canvas draw path captured at two zooms; world occlusion and dynamic state integration remain unverified."
-        sheet.save(OUT/filename,optimize=True)
 
 
 def capture_distance(data):
@@ -489,7 +459,6 @@ def main():
     if args.compose:
         data=json.loads((args.compose/"fixture.json").read_text())
         compose(data,args.compose)
-        if (args.compose/"canvas-results.json").exists(): compose_canvas(data,args.compose)
         data["summary"]=summary(data)
         path.write_text(json.dumps(data,indent=2)+"\n")
     if args.context:

@@ -29,7 +29,9 @@ func _doors(kind: String, extra: Dictionary) -> Array:
 	var verts: PackedVector3Array = a["verts"]
 	var colors: PackedColorArray = a["colors"]
 	var count := [0, 0]
-	for i in verts.size():
-		if colors[i].is_equal_approx(DOOR) and is_equal_approx(verts[i].y, 2.53):
+	for i in range(0, verts.size(), 3):
+		# Side faces also share the door colour under actual 3D lighting. Count
+		# complete horizontal top triangles, not their duplicated edge vertices.
+		if range(3).all(func(k): return colors[i + k].is_equal_approx(DOOR) and is_equal_approx(verts[i + k].y, 2.53)):
 			count[1 if verts[i].z > 0.0 else 0] += 1
-	return [count[0] / 6, count[1] / 6]
+	return [count[0] / 2, count[1] / 2]

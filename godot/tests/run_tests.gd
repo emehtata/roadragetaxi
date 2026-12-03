@@ -9,11 +9,9 @@ const Instruments := preload("res://instruments.gd")
 const EntityLayer := preload("res://entity_layer.gd")
 const MapChunk := preload("res://map_chunk.gd")
 const Main := preload("res://main.gd")
-const NightLayer := preload("res://night_layer.gd")
 const Labels := preload("res://labels.gd")
 const WorldCamera := preload("res://world_camera.gd")
 const Detail := preload("res://chunk_detail.gd")
-const B25 := preload("res://buildings_25d.gd")
 const BS := preload("res://building_style.gd")
 const B3 := preload("res://buildings_3d.gd")
 const WildlifeLayer := preload("res://wildlife.gd")
@@ -32,15 +30,24 @@ func check(ok: bool, what: String) -> void:
 
 
 ## Vehicle models at their sim length x width (docs/specs/vehicle-realism-audit.md): length and width
-## within 10 %; UNIFORM_SCALE_MODELS keep their source height-to-length ratio (round wheels).
+## within 10 %; Cozy car models fit the authoritative bounds uniformly,
+## preserving source proportions. UNIFORM_SCALE_MODELS keep round wheels.
 func test_model_sizes_match_sim() -> void:
 	var sim := {"motorcycle": [2.2, 0.8, 1.2], "e_scooter": [1.2, 0.5, 1.2], "city_bus": [12.0, 2.55, 3.1], "camper_van": [6.2, 2.3, 2.9],
 		"box_truck": [7.5, 2.3, 3.4], "tractor": [4.0, 2.2, 2.8], "panel_van": [5.2, 2.0, 2.3]}  # L, W (base.py), H (the spec's)
+	# Body-style variants share the server's car dimensions; van/cycle kinds
+	# use their VehicleDefinition dimensions (vehicles/base.py).
+	var variant_sim := {"saloon": [4.3, 1.8], "city_car": [4.3, 1.8], "hatchback": [4.3, 1.8],
+		"estate": [4.3, 1.8], "sports": [4.3, 1.8], "suv": [4.3, 1.8], "pickup": [4.3, 1.8],
+		"panel_van": sim["panel_van"], "bicycle": [1.8, 0.6], "e_scooter": sim["e_scooter"]}
 	for kind: String in B3.MODEL_VARIANTS:  # every variant to its kind's length and width (heights differ by model)
+		check(variant_sim.has(kind), "%s has authoritative dimensions for its variants" % kind)
+		if not variant_sim.has(kind):
+			continue
 		for variant: String in B3.MODEL_VARIANTS[kind]:
 			check(B3.MODEL_SIZE.has(variant), "%s has a MODEL_SIZE" % variant)
 			if B3.MODEL_SIZE.has(variant):
-				var real: Array = {"bicycle": [1.8, 0.6], "e_scooter": [1.2, 0.5]}[kind]
+				var real: Array = variant_sim[kind]
 				var vnode: Node3D = B3.MODEL_SCENES[variant].instantiate()
 				root.add_child(vnode)
 				vnode.scale = B3.model_scale(variant, real[0], real[1])
@@ -48,8 +55,17 @@ func test_model_sizes_match_sim() -> void:
 				var wide: bool = B3.MODEL_WIDTH.has(variant)  # MODEL_WIDTH replaces the sim width, 3 %
 				var want_w: float = B3.MODEL_WIDTH[variant] if wide else real[1]
 				var tol := 0.03 if wide else 0.1
-				check(absf(vbox.size.z / real[0] - 1.0) <= tol and absf(vbox.size.x / want_w - 1.0) <= tol,
-					"%s rendered %.2f x %.2f m, want %.2f x %.2f" % [variant, vbox.size.z, vbox.size.x, real[0], want_w])
+				if B3.COZY_CARS.has(variant):
+					var source: Vector2 = B3.COZY_CARS[variant].size
+					check(vbox.size.z >= real[0] * 0.85 and vbox.size.x >= real[1] * 0.85
+						and vbox.size.z <= real[0] * 1.03 and vbox.size.x <= real[1] * 1.03
+						and minf(absf(vbox.size.z / real[0] - 1.0), absf(vbox.size.x / real[1] - 1.0)) <= 0.03,
+						"%s uniformly fits its authoritative body bounds" % variant)
+					check(absf(vbox.size.z / vbox.size.x / (source.y / source.x) - 1.0) <= 0.03,
+						"%s preserves its source body proportions" % variant)
+				else:
+					check(absf(vbox.size.z / real[0] - 1.0) <= tol and absf(vbox.size.x / want_w - 1.0) <= tol,
+						"%s rendered %.2f x %.2f m, want %.2f x %.2f" % [variant, vbox.size.z, vbox.size.x, real[0], want_w])
 				if kind == "e_scooter":  # handlebar at a standing rider's hands; the rider's hips (seat 0.85 m) above the deck, at or under the bar
 					print("%s rendered %.3f m high" % [variant, vbox.size.y])
 					check(absf(vbox.size.y / 1.2 - 1.0) <= 0.1, "%s rendered %.2f m high, real 1.2" % [variant, vbox.size.y])
@@ -77,8 +93,6 @@ func test_model_sizes_match_sim() -> void:
 ## VQA-007: the source destination display is at -X; its rear stop lens is at +X.
 func test_city_bus_model_faces_heading() -> void:
 	var renderer := _model_frame(func(r): pass)
-	var old_opaque: bool = B3.opaque
-	B3.opaque = true
 	var pooled: Node3D
 	for heading: float in [0.0, PI / 2.0, PI, 0.73]:
 		for lamps: int in [0, B3.LAMPS_ON, 31]:
@@ -120,7 +134,6 @@ func test_city_bus_model_faces_heading() -> void:
 	var beams := layer.headlight_sources()
 	check(beams.size() == 1 and is_equal_approx(beams[0][1],0.73) and beams[0][3] == 6.0 and not beams[0][7], "bus beam points along production heading from forward bumper")
 	layer.free()
-	B3.opaque = old_opaque
 	renderer.route_3d.free()
 	renderer.free()
 
@@ -224,8 +237,6 @@ func test_two_wheeler_variant_lamp_cache() -> void:
 		var length := 1.8 if kind == "bicycle" else 1.2
 		var width := 0.6 if kind == "bicycle" else 0.5
 		var renderer := _model_frame(func(r): pass)
-		var old_opaque: bool = B3.opaque
-		B3.opaque = true
 		for order: Array in [variants, [variants[1], variants[0]], variants]:
 			renderer.begin_cars()
 			for model: String in order:
@@ -240,7 +251,6 @@ func test_two_wheeler_variant_lamp_cache() -> void:
 				for box: AABB in _lamp_boxes(renderer._car_nodes[i][0]):
 					check(TWO_WHEELER_MOUNTS[order[i]].any(func(m): return (source.transform * m).grow(0.02).intersects(box)),
 						"%s overlay cache uses selected model %s" % [kind, order[i]])
-		B3.opaque = old_opaque
 		renderer.route_3d.free()
 		renderer.free()
 
@@ -369,8 +379,6 @@ const REFLECTIVE_PRESERVATION := {"0|0|false": 59985771, "0|0|true": 1186067345,
 
 
 func test_reflective_strip_geometry_preserved() -> void:
-	var old_shading: bool = B3.opaque
-	B3.opaque = true
 	for key: String in REFLECTIVE_PRESERVATION:
 		var fields := key.split("|")
 		var variant := int(fields[1]) if fields.size() == 3 else 4
@@ -386,7 +394,6 @@ func test_reflective_strip_geometry_preserved() -> void:
 		var body: MeshInstance3D = renderer._car_nodes[0][0]
 		check(body.position.is_equal_approx(Vector3(13, B3.ROAD_M + 0.016 + 2.3, -7)) and body.basis.x.is_equal_approx(Vector3(cos(heading), 0, -sin(heading))),
 			"reflective person pool updates heading/elevation %.2f" % heading)
-	B3.opaque = old_shading
 	renderer.route_3d.free()
 	renderer.free()
 
@@ -597,16 +604,13 @@ var _ran := false
 func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes get _ready
 	if _ran:
 		return false
-	MapChunk.default_3d = false  # these tests cover the 2D client; tests/release_3d_default.gd the 3D default
 	_ran = true
 	MapChunk.build_async = false  # check the buildings right after a chunk loads
-	MapChunk.buildings_3d = false  # the legacy 2D renderer's checks; test_buildings_3d switches it on
 	test_scripts_compile()
 	test_two_wheeler_model_lamp_attachments()
 	test_two_wheeler_variant_lamp_cache()
 	test_bicycle_lamps_single_pair()
 	test_bicycle_headlight_single_beam()
-	test_forest_canopy()
 	test_car_glazing_is_dark_and_reflective()
 	test_city_bus_model_faces_heading()
 	test_model_sizes_match_sim()
@@ -691,7 +695,6 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_water_freezes_in_snowless_thermal_winter()
 	test_water_ice_follows_lake_ice_holds()
 	test_rest_of_static_world()
-	test_buildings_2_5d()
 	test_buildings_3d()
 	test_street_lamp_slots()
 	test_shop_lights()
@@ -703,8 +706,6 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_holiday_events()
 	test_light_at_cells()
 	test_deck_height_adds_ground()
-	test_camper_drawn_length_matches_row()
-	test_drawn_campers_cleared_per_draw()
 	test_date_picker()
 	test_settings_help()
 	test_credits()
@@ -926,13 +927,6 @@ func test_roof_snow() -> void:
 	var box := PackedVector2Array([Vector2(0, 0), Vector2(20, 0), Vector2(20, 10), Vector2(0, 10)])
 	for pitched in [0, 1]:
 		var style := [[92, 57, 48], pitched, 8.0, [], [158, 105, 82], 2, 1]
-		var summer: Dictionary = B25.build([box], [style], Vector2.ZERO)
-		var winter: Dictionary = B25.build([box], [style], Vector2.ZERO, Vector2.ZERO, 1.0)
-		var partial: Dictionary = B25.build([box], [style], Vector2.ZERO, Vector2.ZERO, 0.5)
-		check(summer.points == winter.points and summer.indices == winter.indices, "roof snow: 2D geometry stays the same")
-		check(Array(winter.colors).any(func(color): return color.is_equal_approx(BS.ROOF_SNOW)) and not Array(summer.colors).any(func(color): return color.is_equal_approx(BS.ROOF_SNOW)), "roof snow: both flat and pitched 2D roofs whiten")
-		check(partial.colors.has(Color8(92, 57, 48).lerp(BS.ROOF_SNOW, 0.5)), "roof snow: partial cover blends")
-		check(summer.colors.count(BS.WINDOW) == winter.colors.count(BS.WINDOW) and summer.lit_points == winter.lit_points, "roof snow: windows untouched")
 		var arrays: Dictionary = B3.build([box], [style], Vector2.ZERO)
 		check(arrays.roof_mask.size() == arrays.verts.size(), "roof snow: every 3D vertex carries its surface mask")
 		var masked := 0
@@ -943,19 +937,18 @@ func test_roof_snow() -> void:
 			correct = correct and (arrays.roof_mask[i].x == 1.0) == roof
 			masked += int(arrays.roof_mask[i].x)
 		check(correct and masked > 0, "roof snow: roof facets only, never vertical walls or windows")
-	MapChunk.buildings_3d = true
 	var map := MapLayer.new()
 	root.add_child(map)
 	map.set_season([1.0, 0.0, 0.0, 0.0])
 	map.add_chunk({"chunk_id": "snow", "bounds": [0, 0, 100, 100], "buildings": [[[0, 0], [20, 0], [20, 10], [0, 10]]], "building_styles": [[[92, 57, 48], 1, 8.0, [], [158, 105, 82], 2, 1]]})
-	var mesh: Mesh = map._chunks["snow"].meshes_3d[0].mesh
+	var mesh: Mesh = map._chunks["snow"].meshes_3d.filter(func(node): return node is MeshInstance3D and node.material_override == B3._shared["material"])[0].mesh
 	check(B3._shared.material.get_shader_parameter("snow_cover") == 1.0, "roof snow: a newly loaded winter chunk is snowy immediately")
 	map.set_season([0.5, 0.0, 0.5, 0.0])
-	check(B3._shared.material.get_shader_parameter("snow_cover") == 0.5 and map._chunks["snow"].meshes_3d[0].mesh == mesh, "roof snow: thaw changes only a uniform, no mesh rebuild")
+	var thawed: Mesh = map._chunks["snow"].meshes_3d.filter(func(node): return node is MeshInstance3D and node.material_override == B3._shared["material"])[0].mesh
+	check(B3._shared.material.get_shader_parameter("snow_cover") == 0.5 and thawed.get_faces() == mesh.get_faces(), "roof snow: thaw updates the uniform while preserving roof geometry")
 	map.set_season([0.0, 0.0, 1.0, 0.0])
 	check(B3._shared.material.get_shader_parameter("snow_cover") == 0.0, "roof snow: summer restores original roofs")
 	map.free()
-	MapChunk.buildings_3d = false
 
 
 func test_deck_height_adds_ground() -> void:
@@ -970,36 +963,7 @@ func test_deck_height_adds_ground() -> void:
 
 
 ## The 2D camper's body (6.0 m design rect) is drawn at the streamed row length (docs/specs/camp-pitch-2d.md).
-func test_camper_drawn_length_matches_row() -> void:
-	var chunk := MapChunk.new()
-	var node := Node2D.new()
-	chunk._draw_scenery_object(node, Vector2(3, 4), "camper_van", 0.0, 6.2)  # outside NOTIFICATION_DRAW: draw calls no-op, the record stays
-	var body: float = chunk.drawn_campers.get(Vector2(3, 4), 0.0)
-	node.free()
-	chunk.free()
-	check(absf(body - 6.2) <= 0.05, "camper body drawn %.2f m for a 6.2 m row" % body)
-
-
 ## Each _draw_scenery rebuilds drawn_campers from the rows it draws: no stale keys.
-func test_drawn_campers_cleared_per_draw() -> void:
-	var chunk := MapChunk.new()
-	var node := Node2D.new()
-	chunk._data = {"scenery_objects": [[3, 4, "camper_van", 0.0, 6.2], [10, 4, "camper_van", 0.0, 7.0]]}
-	chunk._draw_scenery(node)
-	chunk._draw_scenery(node)
-	check(chunk.drawn_campers.size() == 2, "two camper rows drawn twice: %d records" % chunk.drawn_campers.size())
-	var old_key := MapMath.point(chunk._origin, 3, 4)
-	chunk._data = {"scenery_objects": [[20, 8, "camper_van", 0.0, 6.2]]}
-	chunk._draw_scenery(node)
-	check(chunk.drawn_campers.size() == 1 and not chunk.drawn_campers.has(old_key),
-		"redraw with new rows drops old camper keys: %d records" % chunk.drawn_campers.size())
-	chunk._data = {}
-	chunk._draw_scenery(node)
-	check(chunk.drawn_campers.is_empty(), "removed camper rows leave an empty record")
-	node.free()
-	chunk.free()
-
-
 ## MapLayer.light_at reads each point's light cell, not the whole chunk:
 ## the same light as summing every street light, at random points.
 func test_light_at_cells() -> void:
@@ -1066,11 +1030,15 @@ func test_holiday_events() -> void:
 
 	var events: Node = preload("res://holiday_layer.gd").new()
 	root.add_child(events)
+	var world_children: int = map.get_child_count()
 	events.setup(map)
+	check(map.get_child_count() == world_children, "holiday setup allocates no world canvas callback nodes")
 	var town := Rect2(-2000, -2000, 4000, 4000)
 	var state := {"calendar": {"holidays": {"halloween": true, "halloween_ghosts": true}}}
 	events.update(0.016, state, town, false)
-	check(events.decorations.visible and events.ghost_layer.visible and not events.bursts.visible and events.yards.size() == 2 and not events.ghosts.is_empty(), "Halloween night: yards and fixed ghost scenery, no fireworks")
+	check(map.buildings_3d._fx["decorations"].mesh != null and map.buildings_3d._fx["ghosts"].mesh != null,
+		"holiday update commits depth-tested decorations directly without a canvas draw")
+	check(events._halloween and events._ghosts and not events._fireworks and events.yards.size() == 2 and not events.ghosts.is_empty(), "Halloween night: yards and fixed ghost scenery, no fireworks")
 	check(events.ghosts == events.ghost_sites(town.grow(20.0)), "Halloween ghosts: stable positions as the view updates")
 	for phase in [0.0, PI / 2, PI, PI * 1.5]:
 		var outline: PackedVector2Array = events.ghost_outline(phase)
@@ -1082,12 +1050,12 @@ func test_holiday_events() -> void:
 	check(events.ghosts[0].distance_to(haunting_walkers[0]) < 100.0, "Halloween ghosts: drift toward a nearby walker")
 	state.calendar.holidays = {"fireworks": true}
 	events.update(0.016, state, view, false)
-	check(not events.decorations.visible and events.bursts.visible, "New Year: only fireworks")
+	check(not events._halloween and events._fireworks, "New Year: only fireworks")
 	check(not events.sites.is_empty() and events.yards.is_empty(), "New Year: fireworks rise over the town, no yard query")
 	state.calendar.holidays = {"christmas": true, "window_decorations": true}
 	events.update(0.016, state, town, false)
-	check(events.elf_layer.visible and not events.elves.is_empty(), "Christmas: elves hide around trees and flash")
-	check(not events.decorations.visible and events.christmas_layer.visible and events.yards.is_empty(), "Christmas: house lights only, no added yard trees")
+	check(events._christmas and not events.elves.is_empty(), "Christmas: elves hide around trees and flash")
+	check(not events._halloween and events._exterior_christmas and events.yards.is_empty(), "Christmas: house lights only, no added yard trees")
 	check(events.houses.size() == 2, "Christmas: nearby residential houses, no commercial building")
 	check(map.christmas_houses(town, 1).size() == 1, "Christmas houses: caller limit is respected")
 	var outline := PackedVector2Array([Vector2.ZERO, Vector2(12, 0), Vector2(12, 10), Vector2(0, 10)])
@@ -1098,10 +1066,10 @@ func test_holiday_events() -> void:
 	check(events.christmas_bulbs(PackedVector2Array([Vector2.ZERO, Vector2(1000, 0)])).size() == 48, "Christmas lights: bounded bulb count")
 	state.calendar.holidays = {"window_decorations": true}
 	events.update(0.016, state, town, false)
-	check(events.christmas_layer.visible and events.houses.size() == 2 and not events.elf_layer.visible, "Advent through Epiphany: exterior lights use the decoration flag independently of elves")
+	check(events._exterior_christmas and events.houses.size() == 2 and not events._christmas, "Advent through Epiphany: exterior lights use the decoration flag independently of elves")
 	state.calendar.holidays = {"christmas": true}
 	events.update(0.016, state, town, false)
-	check(not events.christmas_layer.visible and events.houses.is_empty(), "Christmas lights require the Advent decoration flag")
+	check(not events._exterior_christmas and events.houses.is_empty(), "Christmas lights require the Advent decoration flag")
 	state.calendar.holidays = {"window_decorations": true}
 	events.update(0.016, state, town, false)
 
@@ -1113,10 +1081,10 @@ func test_holiday_events() -> void:
 		all_in = all_in and view.has_point(at)
 	check(all_in, "fireworks: sites inside the view")
 	events.update(0.016, state, view, true)
-	check(not events.decorations.visible and not events.bursts.visible and events.yards.is_empty(), "underground: holiday effects hidden")
-	check(not events.christmas_layer.visible and events.houses.is_empty(), "underground and out of season: no Christmas exterior decorations")
+	check(not events._halloween and not events._fireworks and events.yards.is_empty(), "underground: holiday effects hidden")
+	check(not events._exterior_christmas and events.houses.is_empty(), "underground and out of season: no Christmas exterior decorations")
 	events.update(0.016, {"calendar": null}, view, false)
-	check(events.yards.is_empty() and not events.bursts.visible, "old server: no events, no cached yards")
+	check(events.yards.is_empty() and not events._fireworks, "old server: no events, no cached yards")
 	# Sounds: each site whistles at launch and bangs at its burst, once per cycle.
 	var site := PackedVector2Array([Vector2.ZERO])
 	var heard: Array = []
@@ -1148,6 +1116,7 @@ func test_chunk_queue() -> void:
 	# Adding a prepared chunk is cheap; its first draw, by its points, decides how many fit a frame.
 	main = Main.new()
 	var map := MapLayer.new()
+	root.add_child(map)
 	main.map_layer = map
 	for i in 4:
 		var message := {"chunk_id": "%d_0" % i, "bounds": [500 * i, 0, 500 * (i + 1), 500]}
@@ -1298,9 +1267,8 @@ func test_decorated_sites() -> void:
 	chunk.setup({"chunk_id": "0_0", "bounds": [0, 0, 500, 500], "landuse": [
 		[[88, 112, 82], 1, [[0, 0], [100, 0], [100, 100], [0, 100]], "cemetery"],
 		[[80, 120, 80], 1, [[5, 5], [95, 5], [95, 95], [5, 95]]]]}, Vector2.ZERO)
-	check(chunk._season_layers.size() == 2, "decorated sites have a separate seasonal detail layer")
-	check(chunk._season_layers[0].z_index < chunk._season_layers[1].z_index and chunk._season_layers[1].z_index < MapChunk.road_z(0),
-		"headstones draw above all grass fills but below surface roads")
+	check(chunk._site_details.has(0) and not chunk._site_detail_rows().is_empty(), "decorated sites supply deterministic 3D prop placements")
+	check(chunk._season_layers.is_empty(), "decorated sites allocate no seasonal canvas layers")
 	chunk.free()
 
 
@@ -1327,20 +1295,19 @@ func test_graphics_settings() -> void:
 	var reloaded := ConfigFile.new()
 	check(reloaded.load("user://graphics-test.cfg") == OK and Graphics.DEFAULTS.keys().all(func(key): return Graphics.read(reloaded)[key] == false), "graphics: all disabled choices survive reload")
 	DirAccess.remove_absolute("user://graphics-test.cfg")
-	var previous_3d: bool = MapChunk.buildings_3d
 	var previous_canopy: bool = MapChunk.forest_canopy
 	var main: Node = load("res://main.tscn").instantiate()
 	main.set_graphics(Graphics.read(reloaded))
 	root.add_child(main)
 	main.phone.close()
-	check(MapChunk.buildings_3d, "graphics: every new session uses the supported 3D world")
+	check(main.map_layer.buildings_3d._world is Node3D, "graphics: every new session owns the supported 3D world")
 	check(not MapChunk.forest_canopy, "graphics: the session without the forest canopy")
 	var flat_forest := MapLayer.new()
 	root.add_child(flat_forest)
 	flat_forest.add_chunk({"chunk_id": "0_0", "bounds": [0, 0, 500, 500], "roads": [], "railways": [], "trees": [],
 		"landuse": [[[40, 78, 42], 1, [[0, 0], [500, 0], [500, 500], [0, 500]], "forest"]]})
 	var forest_chunk = flat_forest._chunks["0_0"]
-	check(forest_chunk._season_layers.size() == 1 and forest_chunk._season_layers[0].z_index == -1, "graphics: without the canopy a forest is its flat fill alone (no crown layer, no mask)")
+	check(forest_chunk._season_layers.is_empty(), "graphics: a saved canopy choice cannot activate a flat canvas forest")
 	flat_forest.free()
 	check(not main.entities.smoke_enabled and not main.map_layer.shadows_enabled, "graphics: live render flags applied")
 	var weather = main.weather
@@ -1349,32 +1316,31 @@ func test_graphics_settings() -> void:
 	var positions: PackedFloat32Array = weather.particles.duplicate()
 	weather.spawn_splash(Vector2.ZERO, 1.0)
 	weather.update(0.1, state, Vector2.ZERO, false)
-	check(not weather.precipitation.visible and not weather.ripples.visible and not weather.splash_node.visible, "graphics: disabled weather visuals stay hidden")
+	check(not weather.precipitation.visible and not weather.ripples_active and not weather.splashes_active, "graphics: disabled weather visuals stay hidden")
 	check(weather.particles == positions and weather.splashes.is_empty(), "graphics: disabled particles and splashes stop work")
 	check(state == original, "graphics: weather/driving state is untouched")
 	main.set_graphics(Graphics.DEFAULTS)
-	check(MapChunk.buildings_3d, "graphics: live settings preserve the supported 3D world")
+	check(main.map_layer.buildings_3d._world is Node3D, "graphics: live settings preserve the supported 3D world")
 	weather.update(0.1, state, Vector2.ZERO, false)
-	check(weather.precipitation.visible and weather.ripples.visible and weather.particles != positions, "graphics: weather effects resume live")
+	check(weather.precipitation.visible and weather.ripples_active and weather.particles != positions, "graphics: weather effects resume live")
 	check(main.entities.smoke_enabled and main.map_layer.shadows_enabled, "graphics: independent effects and shadows resume")
 	main.free()
 	main = load("res://main.tscn").instantiate()
 	main.set_graphics(Graphics.DEFAULTS)
 	root.add_child(main)
-	check(MapChunk.buildings_3d, "graphics: next session uses saved 3D selection")
+	check(main.map_layer.buildings_3d._world is Node3D, "graphics: next session uses the supported 3D world")
 	check(MapChunk.forest_canopy, "graphics: the next session's forests have crowns again")
 	check(main.map_layer.shadows_enabled, "graphics: 3D session restores the saved shadow preference")
 	main.free()
-	MapChunk.buildings_3d = previous_3d
 	MapChunk.forest_canopy = previous_canopy
 	var B3 := preload("res://buildings_3d.gd")
 	var layer := B3.new()
 	root.add_child(layer)
 	layer.set_sun(40.0, 180.0, 0.0)
 	layer.set_shadows_enabled(false)
-	check(not layer._sun.visible and not layer._sun.shadow_enabled and not layer._sun.shadow_enabled, "graphics: shadows disable the light and render pass")
+	check(layer._sun.visible and not layer._sun.shadow_enabled, "graphics: disabling shadows preserves direct sunlight")
 	layer.set_sun(40.0, 180.0, 0.0)
-	check(not layer._sun.visible, "graphics: ordinary sun updates cannot re-enable disabled shadows")
+	check(layer._sun.visible and not layer._sun.shadow_enabled, "graphics: ordinary sun updates preserve the shadow preference")
 	layer.set_shadows_enabled(true)
 	check(layer._sun.visible and layer._sun.shadow_enabled, "graphics: same sunlight restores shadows immediately")
 	layer.free()
@@ -1808,20 +1774,17 @@ func test_map_chunks() -> void:
 			"rail_bridges": [[[5, -10], [5, 10]]]}
 		for message in ([bridge, ground] if config[1] else [ground, bridge]):
 			map.add_chunk(message)
-		var tracks = map._chunks["ground"].get_node("GroundTracks")
-		var deck = map._chunks["bridge"]._road_layers[0]
-		check(tracks.z_index < deck.z_index, "ground rails stay below a road bridge in either chunk order")
-		check(map._buildings.z_index < deck.z_index, "road bridges cover ground building volumes across chunks")
-		check(map._underground.z_index > deck.z_index, "underground view covers all surface bridge layers")
-		check(tracks.z_index >= 1, "ground rails remain visible over surface roads at level crossings")
-		check(map._chunks["bridge"]._px_layers.any(func(node): return node.z_index == 13),
-			"elevated railways retain their above-traffic bridge layer")
-		var weather: Array = map._chunks["bridge"]._bridge_weather[0]
+		var bridge_chunk = map._chunks["bridge"]
+		var height: float = map.deck_height(Vector2.ZERO, config[0])
+		var tops: Array = bridge_chunk.meshes_3d.map(func(node): return node.mesh.get_aabb().end.y if node is MeshInstance3D else 0.0)
+		check(height > B3.RAIL_M and tops.max() >= height - 0.1,
+			"bridge meshes and authoritative deck heights stay above ground rails in either chunk order")
+		check(bridge_chunk.get_children().all(func(node): return not node is Node2D), "bridges allocate no canvas world layers")
 		map.set_wetness(1.0)
-		check(weather.all(func(node): return node.z_index == deck.z_index and node.visible),
-			"bridge wet shading and puddles remain on the deck above buildings")
+		check(B3.road_materials().all(func(material): return material.get_shader_parameter("wetness") == 1.0),
+			"bridge and ground road materials receive wetness together")
 		map.set_wetness(0.0)
-		check(weather.all(func(node): return not node.visible), "dry bridges hide all weather passes")
+		check(B3.road_materials().all(func(material): return material.get_shader_parameter("wetness") == 0.0), "dry roads clear shader wetness")
 		map.remove_chunk("ground")
 		map.remove_chunk("bridge")
 	map.set_road_snow(3.0, [[0, 5, 10, 5, 3.0]])
@@ -1849,7 +1812,7 @@ func test_road_snow_invalidation() -> void:
 			{"points": [[0, 25], [100, 25]], "drivable": true, "layer": -1},
 		]})
 	var chunk = map._chunks["0"]
-	check(not chunk._road_layers[0] in chunk._px_layers, "zoom-dependent markings do not rebuild road surfaces")
+	check(chunk.get_children().all(func(node): return not node is Node2D), "road snow uses mesh material masks without canvas layers")
 	check(chunk._snow_cells.has(Vector2i(0, 0)) and not chunk._snow_cells.has(Vector2i(0, 1)) and not chunk._snow_cells.has(Vector2i(0, 2)), "snow geometry excludes footways and underground roads")
 	map.set_road_snow(5.0, [], true)
 	check(map._snow_redraws.is_empty(), "already white roads do not redraw as depth grows")
@@ -1909,50 +1872,38 @@ func test_rendering() -> void:
 
 	# Turn signals blink: elapsed % 0.9 < 0.45.
 	check(RS.signal_lit(0.1) and not RS.signal_lit(0.5) and RS.signal_lit(0.95), "turn signal blink phase")
-	var signal_car := Entities.new()
-	signal_car._tint = Color.WHITE
-	signal_car._vehicle(Vector2.ZERO, 0.0, 4.5, 1.8, Color.RED, "car", false, false, false, false, "hazard", 0.1)
-	var amber_count := 0
-	for lamp in signal_car._lamp_polys:
-		if lamp[1] == RS.TURN_SIGNAL:
-			amber_count += 1
-	check(amber_count == 4, "crashed car has four hazard lamps")
-	signal_car.free()
+	var hazards := Entities.lamp_bits(false, false, false, "hazard", 0.1)
+	check(hazards & B3.LAMPS_LEFT and hazards & B3.LAMPS_RIGHT, "crashed car sends both hazard lamps to the 3D model")
 	var dog_layer := Entities.new()
 	dog_layer._dog_rows.append([Vector2.ZERO, Vector2(1.5, 0.5), 0.0, {"size": "small", "color": [86, 57, 37]}])
 	dog_layer._dog_rows.append([Vector2.ZERO, Vector2(1.5, 0.5), 0.0, {"size": "medium", "color": [86, 57, 37]}])
 	dog_layer._dog_rows.append([Vector2.ZERO, Vector2(1.5, 0.5), 0.0, {"size": "large", "color": [86, 57, 37]}])
 	check(dog_layer._dog_rows.size() == 3 and dog_layer.find_children("*", "CollisionObject2D", true, false).is_empty(),
-		"three owned-dog sizes share the pedestrian canvas and have no collision bodies")
+		"three owned-dog sizes use presentation rows and have no collision bodies")
 	dog_layer.free()
 	check(Entities.taxi_sign_lit({"current_passenger": null}) and not Entities.taxi_sign_lit({"current_passenger": passenger}),
 		"the roof sign: lit when free, off with a fare on")
-	var free_taxi := Entities.new()
-	free_taxi._tint = Color.WHITE
-	free_taxi.taxi_sign_on = true
-	free_taxi._vehicle(Vector2.ZERO, 0.0, 4.5, 1.8, RS.TAXI_BODY, "car", true, true, false, false, "", 0.0)
-	check(free_taxi._lamp_polys.any(func(lamp): return lamp[1] == RS.TAXI_SIGN), "a free taxi's roof sign shines")
-	free_taxi.free()
-	var van_taxi := Entities.new()
-	van_taxi._tint = Color.WHITE
-	van_taxi.taxi_sign_on = true
-	var van_paint := Color8(245, 245, 245)
-	van_taxi._vehicle(Vector2.ZERO, 0.0, 5.2, 2.0, van_paint, "van", true, true, false, false, "", 0.0)
-	check(van_taxi._lamp_polys.any(func(lamp): return lamp[1] == RS.TAXI_SIGN), "a van taxi retains its illuminated roof sign")
-	check(van_taxi._car_shapes.any(func(shape): return shape[0] == "poly" and shape[2] == van_paint), "a van taxi keeps its own paint instead of becoming yellow")
-	van_taxi.free()
+	var renderer := B3.new()
+	root.add_child(renderer)
+	var vehicle := Entities.new()
+	vehicle.taxi_sign_on = true
+	renderer.begin_cars()
+	vehicle._vehicle(Vector2.ZERO, 0.0, 5.2, 2.0, Color.WHITE, "van", true, true, false, false, "", 0.0)
+	check(renderer._model_used.get("panel_van", 0) == 1, "a van taxi keeps its model and authoritative dimensions")
+	check(renderer._model_nodes["panel_van"][0].get_meta("paint") == Color.WHITE,
+		"a van taxi keeps its own paint instead of becoming yellow")
+	var sign := B3.model_car_details(5.2, 2.0, 2, 0)
+	check(sign.colors.has(B3.CAR_SIGN) and Array(sign.part).any(func(part): return part.x == B3.LAMP),
+		"a free taxi roof sign remains luminous 3D geometry")
 	# rrt-019 cyclists: tyres and frame always; the rider only while riding (not PARKED, not fallen).
 	for case in [[true, false, true], [false, false, false], [true, true, false]]:
-		var bike := Entities.new()
-		bike._vehicle(Vector2.ZERO, 0.0, 1.8, 0.6, Color8(200, 40, 40), "bicycle", false, case[0], false, false, "", 0.0, case[1])
-		var lines := bike._car_shapes.filter(func(shape): return shape[0] == "line").size()
-		var rider := bike._car_shapes.any(func(shape): return shape[0] == "circle")
-		check(lines == 4 and rider == case[2], "bicycle: two tyres, frame and bars; rider %s" % ("shown" if case[2] else "hidden"))
-		bike.free()
-		var scooter := Entities.new()
-		scooter._vehicle(Vector2.ZERO, 0.0, 1.2, 0.5, Color8(200, 40, 40), "e_scooter", false, case[0], false, false, "", 0.0, case[1])
-		check(scooter._car_shapes.any(func(shape): return shape[0] == "circle") == case[2], "e-scooter: standing rider %s" % ("shown" if case[2] else "hidden"))
-		scooter.free()
+		for kind in ["bicycle", "e_scooter"]:
+			var before: int = renderer._cars_used
+			vehicle._vehicle(Vector2.ZERO, 0.0, 1.8, 0.6, Color.RED, kind, false, case[0], false, false, "", 0.0, case[1])
+			check((renderer._cars_used == before + 2) == case[2], "%s: 3D rider follows riding/fallen state" % kind)
+	renderer.end_cars()
+	vehicle.free()
+	renderer.free()
 
 	# Wet roads: darken 90/255 at full wetness, no sheen below 0.15.
 	var dry := RS.wet_alphas(0.0)
@@ -2448,11 +2399,32 @@ func test_speech_and_stations() -> void:
 	EntityLayer.lamp_glow(Vector2(5, 5), EntityLayer.BRAKE_GLOW, 1.0, glow_p, glow_c, glow_t)
 	check(glow_t.size() == 3 * EntityLayer.GLOW_STEPS and glow_c[0].r > 0.5 and glow_c[1] == Color(0, 0, 0, 1) and is_equal_approx(glow_p[1].distance_to(Vector2(5, 5)), EntityLayer.BRAKE_GLOW[1]), "lamp halos: red at the lamp, nothing at the reach")
 	var bridge_view: Node2D = EntityLayer.new()
+	var bridge_map := MapLayer.new()
+	root.add_child(bridge_map)
+	bridge_map.add_chunk({"chunk_id": "halo_bridge", "bounds": [-50, -50, 50, 50], "roads": [
+		{"points": [[-40, 0], [40, 0]], "half_width_m": 4.0, "drivable": true, "layer": 1}]})
+	var bridge_renderer: Node = bridge_map.buildings_3d
+	bridge_view.deck_height = bridge_map.deck_height
+	bridge_renderer.begin_cars()
 	bridge_view.light_level = 1.0
 	bridge_view._vehicle(Vector2.ZERO, 0.0, 4.4, 1.8, Color.YELLOW, "car", true, true, true, false, "", 0.0, false, true)
-	check(bridge_view._car_shapes.is_empty() and not bridge_view._under_shapes.is_empty() and not bridge_view._under_lamps.is_empty()
-		and bridge_view.glow_triangles.is_empty() and bridge_view.light_level == 1.0, "a vehicle under a bridge: below its deck, no halo through it")
+	bridge_renderer.end_cars()
+	check(not bridge_view.has_method("_car_body_2d") and bridge_view.get_child_count() == 0,
+		"a vehicle under a bridge uses the depth-tested world with no canvas halo")
+	var bridge_height: float = bridge_map.deck_height(Vector2.ZERO, 1)
+	var car_model: Node3D = bridge_renderer._model_nodes["saloon"][0]
+	var decks: Array = bridge_map._chunks["halo_bridge"].meshes_3d.filter(func(node):
+		return node is MeshInstance3D and node.mesh.get_aabb().end.y >= bridge_height - 0.1)
+	check(car_model.position.y + _model_aabb(car_model).size.y < bridge_height and not decks.is_empty()
+		and decks.all(func(node): return node.layers == B3.LAYER_BUILDINGS)
+		and decks.any(func(node): return node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON),
+		"the car stays below real bridge geometry that participates in shared-world shadow occlusion")
+	bridge_renderer.set_headlights(1.0, [[Vector2.ZERO, 0.0, 1.8, 2.2, 15.0, false, 0.0]])
+	check(bridge_renderer._head_lights[0].shadow_enabled
+		and bridge_renderer._head_lights[0].shadow_caster_mask & B3.LAYER_BUILDINGS != 0,
+		"under-bridge headlights retain the bridge's 3D shadow-caster layer")
 	bridge_view.free()
+	bridge_map.free()
 	check(EntityLayer.BRAKE_GLOW[1] > EntityLayer.TAIL_GLOW[1] and EntityLayer.BRAKE_GLOW[0].r > EntityLayer.TAIL_GLOW[0].r and EntityLayer.REVERSE_GLOW[1] > EntityLayer.BRAKE_GLOW[1], "brake halos outshine tail lamps; reversing lights the ground behind")
 	check(FileAccess.get_file_as_string("res://entity_layer.gd").contains("npc.get(\"braking\", false)"), "NPCs' brake lamps from the server")
 	var on_foot_state := {"on_foot": true, "player": {"engine_on": false, "fuel_l": 30.0}, "taxi": {}}
@@ -2692,12 +2664,13 @@ func test_weather_presentation() -> void:
 	live.precipitation.size = Vector2(1280, 720)
 	var rainy := {"weather": {"weather_type": "rain", "wetness": 0.9}, "player": {"speed": 0.0}, "on_foot": false}
 	live.update(0.016, rainy, Vector2.ZERO, false)
-	check(live.precipitation.visible and live.ripples.visible, "rain: precipitation and ripples on")
+	check(live.precipitation.visible and live.ripples_active, "rain: precipitation and ripples on")
 	live.update(0.016, rainy, Vector2.ZERO, true)
-	check(not live.precipitation.visible and not live.ripples.visible, "underground: no rain, no ripples")
+	check(not live.precipitation.visible and not live.ripples_active, "underground: no rain, no ripples")
 	live.update(0.016, {"weather": {"weather_type": "clear", "wetness": 0.9}, "player": {}, "on_foot": false}, Vector2.ZERO, false)
-	check(not live.precipitation.visible and not live.ripples.visible, "wet but clear: puddles stay, no ripples, no particles")
-	check(sky.get_child_count() == 1 and map.get_children().filter(func(n): return n == live.ripples or n == live.splash_node).size() == 2, "three canvas items in all, never one per particle")
+	check(not live.precipitation.visible and not live.ripples_active, "wet but clear: puddles stay, no ripples, no particles")
+	check(sky.get_child_count() == 1 and map.get_children().all(func(node): return not node is Node2D or node == map.buildings_3d),
+		"only the screen precipitation item is allocated; world weather refreshes 3D batches directly")
 
 	# Ripples: deterministic phases, the 2.4 s cycle and 1 s ring.
 	var roads := [{"points": [[0.0, 0.0], [30.0, 0.0]], "drivable": true, "half_width_m": 4.0}]
@@ -2779,7 +2752,7 @@ func test_weather_presentation() -> void:
 	live.update_mud(0.1, muddy, Vector2.ZERO, false)
 	check(not live.mud.is_empty(), "disabled puddle splashes still allow offroad mud")
 	live.update(0.1, muddy, Vector2.ZERO, false)
-	check(live.splash_node.visible and live.splashes.is_empty(), "mud stays visible with puddle splashes disabled")
+	check(live.splashes_active and live.splashes.is_empty(), "mud stays visible with puddle splashes disabled")
 
 	live.free()
 	map.free()
@@ -2851,7 +2824,9 @@ func test_road_rage() -> void:
 			{"road_rage": {"text": "PRKL!", "timer": -1.0}}, {"road_rage": {"text": "PRKL!", "timer": INF}}, {"road_rage": {"text": "PRKL!", "timer": NAN}}, {"road_rage": {"text": 5, "timer": 2.0}}]:
 		check(EntityLayer.shout_for(bad).is_empty(), "no shout from %s" % str(bad))
 	var source: String = (EntityLayer as Script).source_code
-	var draw := source.substr(source.find("func _draw() -> void:"))
+	var refresh_start := source.find("func _refresh_entities() -> void:")
+	check(refresh_start >= 0, "actor presentation has an explicit supported refresh")
+	var draw := source.substr(refresh_start)
 	var taxi_body := draw.find("_vehicle(taxi_at")
 	check(taxi_body < draw.find("shout_for(a)") and draw.find("shout_for(a)") < draw.find("drawn_as_vehicle(npc)"), "the shout after the taxi body, before the NPC vehicles")
 	check(draw.find("_bubble(taxi_at") > 0 and source.find("_canvas.draw_set_transform(anchor)") > 0, "drawn at the interpolated taxi, in constant screen pixels")
@@ -3024,7 +2999,9 @@ func test_navigation_route() -> void:
 	check(layer.route_for(replanned).is_empty(), "N off again: gone at once")
 	layer.free()
 	var source: String = (EntityLayer as Script).source_code
-	var draw := source.substr(source.find("func _draw() -> void:"))
+	var refresh_start := source.find("func _refresh_entities() -> void:")
+	check(refresh_start >= 0, "navigation markers use the supported actor refresh")
+	var draw := source.substr(refresh_start)
 	check(draw.find("_pedestrian(") < draw.find("_route(a)") and draw.find("_route(a)") < draw.find("_target(a)") and draw.find("_target(a)") < draw.find("_vehicle("),
 		"drawn after the pedestrians, before the target marker and the vehicles")
 	var scene: Node = load("res://main.tscn").instantiate()
@@ -3034,9 +3011,8 @@ func test_navigation_route() -> void:
 	var entities := EntityLayer.new()
 	entities.z_index = z
 	root.add_child(entities)
-	check(z + entities._cars_under.z_index == 1, "under-bridge vehicles retain their absolute ground layer")
-	check(z + entities._trains.z_index > 13, "trains remain above their railway bridge decks")
-	check(z + entities._reflectors.z_index == 22, "reflectors retain their above-night-tint layer")
+	check(entities.get_children().all(func(node): return node is CanvasLayer or node == entities._tracks),
+		"actors allocate projected screen overlays and trail lifetime owners only")
 	entities.free()
 
 
@@ -3221,10 +3197,10 @@ func test_gameplay_points() -> void:
 	message = JSON.parse_string(JSON.stringify(message))  # as the client gets it: every number a float
 	check(map.add_chunk(message) and not map.add_chunk(message), "points arrive with their chunk, once")
 	var chunk = map._chunks["2_4"]
-	check(chunk._px_layers.size() == 1 + 4 and chunk._lights != null, "pumps, boards, roadworks/stands and posts each get one canvas item (besides the tracks every chunk has)")
+	check(chunk._dynamic_updates.has("signals") and chunk._dynamic_updates.has("fuel_boards") and chunk._dynamic_updates.has("points"), "server fixtures queue bounded 3D refreshes")
 	check(MapMath.point(map.origin, 1020.0, 2040.0) == Vector2(20, -40), "a stand sits at its map position relative to the origin")
-	check(map.add_chunk({"chunk_id": "0_0"}) and map._chunks["0_0"]._px_layers.size() == 1 and map._chunks["0_0"]._lights == null,
-		"a chunk without points adds no point layers (older servers too)")
+	check(map.add_chunk({"chunk_id": "0_0"}) and map._chunks["0_0"]._dynamic_updates.is_empty(),
+		"a chunk without points queues no point geometry (older servers too)")
 	check(MapChunk.fuel_board_text(message["fuel_stations"][0]) == "Fuel Station  1.89 €/L", "the board shows the server's price")
 
 	# Phases: lit as sent, unlit when not sent, redrawn only on change.
@@ -3326,7 +3302,7 @@ func test_obstacles() -> void:
 		"bollards": [[1040.0, 2000.0]]}))
 	check(map.add_chunk(message) and not map.add_chunk(message), "obstacles arrive with their chunk, once")
 	var chunk = map._chunks["2_4"]
-	check(chunk._trees != null and chunk._px_layers.size() == 1 + 2, "trees and bollards share one canvas item, fences another")
+	check(chunk._dynamic_updates.has("trees"), "trees and bollards queue a shared 3D refresh")
 	check(MapChunk.obstacle_key(1010.0, 2020.0) == "1010.0,2020.0", "obstacles are named by position at 0.1 m, as the server rounds")
 	var street := {"layer": 0, "rank": 9, "half_width_m": 3.0}  # an asphalt residential street
 	var gravel := {"layer": 0, "rank": 8, "half_width_m": 3.0}  # an unpaved one, as wide
@@ -3365,7 +3341,7 @@ func test_obstacles() -> void:
 	map.set_knocked_trees(JSON.parse_string("[[9999.0, 9999.0, 1.0], [9998.0, 9998.0, 1.0]]"))  # a later felling elsewhere
 	check(map._chunks["2_4"]._fallen.is_empty(), "a later felling does not fell it again")
 	check(map.chunk_count() == 1 and not map.add_chunk(message), "no duplicate after a revisit")
-	check(map.add_chunk({"chunk_id": "0_0"}) and map._chunks["0_0"]._trees == null, "a chunk without obstacles adds no layer (older servers too)")
+	check(map.add_chunk({"chunk_id": "0_0"}) and not map._chunks["0_0"]._dynamic_updates.has("trees"), "a chunk without obstacles queues no geometry (older servers too)")
 	map.free()
 
 
@@ -3464,16 +3440,18 @@ func test_static_world() -> void:
 	map.add_chunk(message.duplicate(true))
 	chunk = map._chunks["2_4"]
 	check(not chunk._hedge_damage.is_empty(), "hedge gaps survive unloading and reloading the map chunk")
-	check(chunk._trees != null and chunk._px_layers.size() == 1 + 4, "decorations with the trees; railings, light pools, lamp heads: one canvas item each")
+	check(chunk._dynamic_updates.has("trees") and chunk._dynamic_updates.has("railings"), "decorations and railings queue their 3D geometry")
 	check(chunk.street_lights.size() == 2 and chunk.street_lights[0] == Vector2(200, -200), "street lights at their map position")
-	check(chunk._pools.get_parent() == map._pool_group, "a chunk's pools join the one pool group (added once, not per pool)")
+	check(map.buildings_3d._street_lights.size() == B3.STREET_POOL, "loaded chunks share one bounded street-light pool")
 
 	# Night only; a knocked street lamp is dark; nothing collides (no physics nodes anywhere).
-	check(not map._pool_group.visible and not chunk._heads.visible, "by day the street lights are off")
+	check(not map.lights_on, "by day the street lights are off")
 	map.set_light(0.5, Color(0.5, 0.5, 0.7))
-	check(map._pool_group.visible and chunk._heads.visible and is_equal_approx(map._pool_group.modulate.a, 0.5), "as the light fades they come on, as strong as the artificial light shows")
+	map.update_lights_3d(Rect2(180, -220, 60, 60), 0.5)
+	map.buildings_3d.fade_lamps(1.0)
+	check(map.lights_on and map.buildings_3d._street_lights.any(func(light): return light.visible), "the shared 3D pool lights the server's street lamps at dusk")
 	map.set_light(1.0, Color(0.15, 0.2, 0.34))
-	check(is_equal_approx(map._pool_group.modulate.a, 1.0), "at night, full")
+	check(is_equal_approx(map.light_level, 1.0), "at night, full")
 	check(map.lamp_near(Vector2(203, -200), 5.0) and not map.lamp_near(Vector2(203, -250), 5.0), "a working light is near")
 	map.set_obstacles(JSON.parse_string("[[1200.0, 2200.0, 0.5, \"street_lamp\"]]"))
 	check(chunk._broken == PackedInt32Array([0]), "the knocked lamp's light goes dark")
@@ -3496,9 +3474,9 @@ func test_static_world() -> void:
 
 	# Unload: the pools leave the group with their chunk; reload: once again, still dark.
 	check(map.remove_chunk("2_4"), "unload")
-	check(map._pool_group.get_child_count() == 0, "no stale pools after an unload")
+	check(map.chunk_count() == 0, "unloading removes the chunk geometry")
 	check(map.add_chunk(message.duplicate(true)) and map._chunks["2_4"]._broken == PackedInt32Array([0]), "reloaded: the knocked lamp is still dark")
-	check(map._pool_group.get_child_count() == 1, "no duplicate pools after a revisit")
+	check(map.buildings_3d._street_lights.size() == B3.STREET_POOL, "a revisit does not grow the light pool")
 	map.free()
 
 	# Headlight beams: dipped 15 m; high beams 150 m, covering both lanes.
@@ -3553,26 +3531,26 @@ func test_static_world() -> void:
 	check(EntityLayer2.reflector_lit(Vector2(10, 0), Vector2.ZERO, 0.0), "ahead in the beam: lit, no reflector needed")
 	check(not EntityLayer2.reflector_lit(Vector2(-5, 0), Vector2.ZERO, 0.0) and not EntityLayer2.reflector_lit(Vector2(10, -8), Vector2.ZERO, 0.0), "behind or aside: the reflector shows")
 
-	# godot-final-09: one tint rectangle and every beam in one additive batch.
-	var night = NightLayer.new()
-	root.add_child(night)
-	var two_cars: Array = EntityLayer2.beam_polygons(Vector2.ZERO, 0.0, 1.8, 15.0) + EntityLayer2.beam_polygons(Vector2(0, 20), PI, 1.8, 45.0)
-	night.show_lights(1.0, Rect2(0, 0, 10, 10), two_cars)
-	check(night.visible and night.beam_triangles.size() == 6 * 6 and night.beam_points.size() == 6 * 4, "two cars: two beams and the middle each, in one batch (the caps left out)")
-	check(night.beam_colors[0] == Color(1, 1, 1, 1.0) and night.beam_colors[2] == Color(0, 0, 0, 1.0), "full strength at the lamp, nothing at the far end")
-	check(night.get_child_count() == 1 and (night.beams.material as ShaderMaterial).shader.code.contains("hint_screen_texture"),
-		"one node; the beams brighten the screen under them (the road shows), not a grey tint")
-	check((night.beams.material as ShaderMaterial).shader.code.contains("blend_add"),
-		"overlapping beams add illumination instead of replacing it")
-	check(is_equal_approx(NightLayer.beam_gain(Color.WHITE), 0.0) and NightLayer.beam_gain(Daylight.NIGHT) > 2.5 and NightLayer.beam_gain(Color.BLACK) == 6.0,
-		"no gain by day, about back to daylight at night, capped in the dark")
-	night.show_lights(0.5, Rect2(0, 0, 10, 10), two_cars)
-	check(night.beam_colors[0].is_equal_approx(Color(0.5, 0.5, 0.5, 1.0)) and night.beam_points.size() == 24, "half the light at dusk; the arrays reused")
-	night.show_lights(0.0, Rect2(0, 0, 10, 10), two_cars)
-	check(not night.visible and night.beam_triangles.is_empty(), "day: no beams")
-	var source: String = (NightLayer as Script).source_code
-	check(not source.contains("clip_polygons") and not source.contains("draw_rect"), "no tint polygon, no polygon booleans")
-	night.free()
+	# Headlights illuminate the shared world through a fixed pool of real spots.
+	var renderer := B3.new()
+	root.add_child(renderer)
+	var sources := [[Vector2.ZERO, 0.0, 1.8, 2.2, 15.0, false, 0.0],
+		[Vector2(0, 20), PI, 1.8, 2.2, 150.0, false, 4.0]]
+	renderer.set_headlights(1.0, sources)
+	check(renderer._head_lights.filter(func(light): return light.visible).size() == 4,
+		"two cars illuminate the 3D world with one pair of spots each")
+	check(is_equal_approx(renderer._head_lights[0].spot_range, 19.5)
+		and is_equal_approx(renderer._head_lights[2].spot_range, 195.0)
+		and is_equal_approx(renderer._head_lights[2].position.y, 4.65),
+		"dipped/high beam reaches and authoritative bridge height reach real lights")
+	var pool_size: int = renderer._head_lights.size()
+	var full_energy: float = renderer._head_lights[0].light_energy
+	renderer.set_headlights(0.5, sources)
+	check(is_equal_approx(renderer._head_lights[0].light_energy, full_energy * 0.5)
+		and renderer._head_lights.size() == pool_size, "dusk fades the retained light pool")
+	renderer.set_headlights(0.0, sources)
+	check(renderer._head_lights.all(func(light): return not light.visible), "day hides every headlight spot")
+	renderer.free()
 
 
 ## godot-16: landuse, parking, islands, curbs, crossings, bumps, signs,
@@ -3600,7 +3578,7 @@ func test_rest_of_static_world() -> void:
 		"polylines and polygons are kept packed, not as parsed JSON")
 	check(chunk._data["buildings"][0][2] == Vector2(320, -310), "packed in layer coordinates")
 	check(map.find_children("*", "CollisionObject2D", true, false).is_empty(), "still no collision on the client")
-	check(chunk._season_layers.size() == 2 and chunk._signs != null, "landuse and islands follow the season; signs and cameras have their layer")
+	check(chunk._season_layers.is_empty() and chunk._dynamic_updates.has("signs"), "landuse and islands are 3D surfaces; signs and cameras queue a 3D refresh")
 
 	# Road markings: the centre line where the road is 6 px wide or more; chevrons on one-way roads zoomed in.
 	var lines := {}
@@ -3627,9 +3605,9 @@ func test_rest_of_static_world() -> void:
 	# Underground: the level's roads, no street lights; the camera flash only where that camera is.
 	map.set_light(1.0, Color(0.15, 0.2, 0.34))
 	map.set_map_level(-3)
-	check(map.map_level == -3 and not map._pool_group.visible, "below ground: no street lights")
+	check(map.map_level == -3 and not map._floods_enabled(), "below ground: no surface floodlights")
 	map.set_map_level(0)
-	check(map._pool_group.visible, "back up: the lights again")
+	check(map.map_level == 0 and map.lights_on, "back up: surface lighting state restored")
 	check(chunk.set_flash(3) and chunk._flash == 3 and not chunk.set_flash(3), "the flashing camera redraws its chunk once")
 
 	# Labels: priority, one per name, no overlaps, zoom gates, the HUD band left free.
@@ -3750,48 +3728,6 @@ func test_rest_of_static_world() -> void:
 
 
 ## Disabling 3D uses exact flat footprints, never projected facades.
-func test_buildings_2_5d() -> void:
-	var previous_3d: bool = MapChunk.buildings_3d
-	MapChunk.buildings_3d = false  # explicit legacy geometry fixture until phase 6 removes this builder
-	var box := PackedVector2Array([Vector2.ZERO, Vector2(20, 0), Vector2(20, 10), Vector2(0, 10)])
-	var style := [[92, 57, 48], 1, 100.0, [], [158, 105, 82], 30, 0]
-	var out := B25.build([box], [style], Vector2.ZERO)
-	check(out["points"] == box and out["hulls"][0] == box, "flat buildings keep exact footprints despite height and roof pitch")
-	check(out["indices"].size() == 6 and out["stats"]["walls"] == 0 and out["lit_indices"].is_empty(), "flat buildings have no extruded walls or windows")
-	check(B25.build([box], [style], Vector2.ONE, Vector2(900, -500))["points"] == out["points"], "flat geometry is camera independent")
-	var concave := PackedVector2Array([Vector2.ZERO, Vector2(20, 0), Vector2(20, 10), Vector2(10, 10), Vector2(10, 20), Vector2(0, 20)])
-	check(B25.build([concave], [], Vector2.ZERO)["indices"].size() == 12, "concave flat roofs triangulate")
-	var reversed := box.duplicate()
-	reversed.reverse()
-	check(B25.build([reversed], [], Vector2.ZERO)["indices"].size() == 6, "either winding and missing styles supported")
-	check(B25.build([PackedVector2Array([Vector2.ZERO, Vector2.ONE])], [], Vector2.ZERO)["points"].is_empty(), "invalid flat footprints are skipped")
-
-	# In the map: one building group, ordered far to near; freed with the chunk; no collision.
-	var map := MapLayer.new()
-	root.add_child(map)
-	var north: Dictionary = JSON.parse_string(JSON.stringify({"chunk_id": "0_1", "bounds": [0, 500, 500, 1000], "buildings": [[[10, 510], [30, 510], [30, 530], [10, 530]]], "building_styles": [style]}))
-	var south: Dictionary = JSON.parse_string(JSON.stringify({"chunk_id": "0_0", "bounds": [0, 0, 500, 500], "buildings": [[[10, 10], [30, 10], [30, 30], [10, 30]]], "building_styles": [style],
-		"canopies": [[[100, 100], [110, 100], [110, 110], [100, 110]]], "canopy_heights": [6.0]}))
-	map.add_chunk(south)
-	map.add_chunk(north)
-	check(map._buildings.get_child_count() == 2 and map._buildings.get_child(0) == map._chunks["0_1"].building_node, "the farther chunk's buildings draw first")
-	map.set_building_view(Vector2(0, 100))
-	check(map._chunks["0_0"]._building_task == -1, "camera movement does not rebuild flat geometry")
-	map.add_chunk(JSON.parse_string(JSON.stringify({"chunk_id": "1_0", "bounds": [500, 0, 1000, 500], "buildings": [[[510, 10], [530, 10], [530, 30], [510, 30]]], "building_styles": [style]})))
-	check(map._buildings.get_child(2) == map._chunks["0_0"].building_node, "radial order: the chunk nearest the view centre draws last")
-	map.remove_chunk("1_0")
-	check(Detail._lift(map._chunks["0_0"], Vector2(10, 20), 50.0) == Vector2(10, 20), "2D canopies remain flat regardless of height")
-	check(is_equal_approx(Detail.canopy_height(map._chunks["0_0"], 0), 6.0), "a canopy is raised by its own height")
-	map.set_map_level(-3)
-	check(map._underground.z_index > map._buildings.z_index, "below ground the dark view covers the buildings")
-	check(map._buildings.z_index < 13, "rail bridges (z 13) stay above the buildings")
-	map.remove_chunk("0_1")
-	check(map._buildings.get_child_count() == 1, "a chunk's buildings go with it")
-	check(map.find_children("*", "CollisionObject2D", true, false).is_empty(), "no collision")
-	map.free()
-	MapChunk.buildings_3d = previous_3d
-
-
 static func _area(polygons: Array) -> float:
 	var total := 0.0
 	for polygon in polygons:
@@ -3872,10 +3808,8 @@ func test_sun_and_shadows() -> void:
 	var arrays: Dictionary = B3.build([PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 10), Vector2(0, 10)])], [], Vector2.ZERO)
 	var instances: Array = B3.meshes(arrays)
 	var casters := instances.filter(func(node): return node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
-	var prism_triangles: int = casters[0].mesh.surface_get_array_len(0) / 3 if casters.size() == 1 else -1
-	check(casters.size() == 1 and casters[0].layers == B3.LAYER_SHADOW_GROUND and prism_triangles == 4 * 2 + 2 + 4 * 2,
-		"each chunk casts through shadows-only prisms: 4 walls and a roof, its parapet, no windows")
-	check(instances[0].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "the drawn buildings cast nothing themselves")
+	check(casters.is_empty(), "the shared world has no duplicate legacy building casters")
+	check(instances[0].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "drawn buildings cast onto the shared world")
 	for node in instances:
 		node.free()
 	layer.queue_free()
@@ -3991,30 +3925,25 @@ func test_buildings_3d() -> void:
 	check(lifted.is_equal_approx(B3.project(Vector3(55.0, 6.0, -20.0), B3.view_centre, d)) and lifted.x > 55.0, "a canopy corner 6 m up moves out from the view centre exactly as the 3D camera shows it")
 	check(B3.lift_point(Vector2(55.0, -20.0), 0.0).is_equal_approx(Vector2(55.0, -20.0)), "at ground level nothing moves")
 	B3.view_height = 0.0
-	MapChunk.buildings_3d = true
 	var map := MapLayer.new()
 	root.add_child(map)
 	map.add_chunk({"chunk_id": "3d", "bounds": [0, 0, 100, 100], "buildings": [[[0, 0], [20, 0], [20, 10], [0, 10]]],
 		"building_styles": [style]})
 	check(map.buildings_3d != null and map.buildings_3d.instance_count() >= 1, "a chunk's mesh (and its lit windows) join the 3D layer")
 	var lit_instances: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["lit"])
-	var ground: Node = map.buildings_3d._shadow_ground
-	var drawn: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n != ground and n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+	var drawn: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
 	check(drawn.all(func(n): return n.layers == B3.LAYER_BUILDINGS), "every drawn instance is in the one building view (godot-final-09)")
 	# the world is drawn by the gameplay viewport itself: no SubViewport, composite sprite or shadow view
 	var views: Array = map.buildings_3d.get_children().filter(func(n): return n is SubViewport or n is Sprite2D)
-	if B3.opaque:
-		check(views.is_empty() and map.buildings_3d._view == root and map.buildings_3d._world is Node3D, "one 3D world in the gameplay viewport: no lit-window pass, no composite")
-	else:  # the legacy 2D view (phase 6 deletes it): its building view and shadow view
-		check(views.size() == 4, "the legacy building view and the shadow view: no lit-window pass")
+	check(views.is_empty() and map.buildings_3d._view == root and map.buildings_3d._world is Node3D, "one 3D world in the gameplay viewport: no lit-window pass, no composite")
 	map.buildings_3d.set_light(0.0, Color.WHITE)
 	check(lit_instances.all(func(n): return not n.visible) and B3._shared["material"].get_shader_parameter("ambient") == Color.WHITE, "by day: the buildings as they are, the lit windows not drawn at all")
 	var dusk := Color(0.6, 0.65, 0.8)
 	map.buildings_3d.set_light(0.5, dusk)
-	check(B3._shared["material"].get_shader_parameter("ambient") == dusk and lit_instances.all(func(n): return n.visible), "the buildings take the ambient light in their own material")
-	check(B3._shared["lit"].albedo_color.is_equal_approx(B3.lit_color(0.0, dusk).lerp(Color.WHITE, 0.5)), "the windows half way to their own light")
+	check(map.buildings_3d._camera.environment.ambient_light_color == dusk, "the shared world's ambient light follows dusk")
+	check(is_equal_approx(B3._shared["material"].get_shader_parameter("lit_level"), 0.5), "the building shader's windows fade to their own light")
 	map.buildings_3d.set_light(1.0, Color(0.15, 0.2, 0.34))
-	check(B3._shared["lit"].albedo_color.is_equal_approx(Color.WHITE) and lit_instances.size() <= 1, "fully lit at night, whatever the ambient; one lit mesh per chunk")
+	check(is_equal_approx(B3._shared["material"].get_shader_parameter("lit_level"), 1.0) and lit_instances.size() <= 1, "fully lit windows at night; one lit mesh per chunk")
 	var window := B3.lit_color(0.0, Color.WHITE) * B3.WINDOW_LIT_NIGHT
 	check(window.is_equal_approx(Color(BS.WINDOW.r, BS.WINDOW.g, BS.WINDOW.b) * Color.WHITE) or absf(window.r - BS.WINDOW.r) < 0.01, "at level 0 a lit window looks like an ordinary one (no pop)")
 	map.buildings_3d.set_light(0.0, Color.WHITE)
@@ -4022,11 +3951,12 @@ func test_buildings_3d() -> void:
 	check(map.buildings_3d.instance_count() == 0, "a chunk's meshes go with it")
 	map.free()
 	# rtx-scene-readiness step 1: --outdoor-3d puts a chunk's ground and roads in the same 3D view, owned by the chunk
-	MapChunk.outdoor_3d = true
 	map = MapLayer.new()
 	root.add_child(map)
 	map.add_chunk({"chunk_id": "street", "bounds": [0, 0, 100, 100], "roads": [{"points": [[0, 50], [100, 50]], "half_width_m": 4.0, "drivable": true}]})
-	var grounds: Array = map.buildings_3d._world.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == B3._shared["ground"])
+	var grounds: Array = map.buildings_3d._world.get_children().filter(func(n):
+		return (n is MeshInstance3D and n.material_override is ShaderMaterial and
+			n.material_override.shader in [B3._shared["ground"].shader, B3._shared["road"].shader]))
 	var extent: AABB = grounds[0].mesh.get_aabb().merge(grounds[1].mesh.get_aabb()) if grounds.size() == 2 else AABB()
 	check(grounds.size() == 2 and grounds.all(func(n): return n.layers == B3.LAYER_BUILDINGS) and is_equal_approx(extent.size.x, 108.0) and extent.size.y > 0.0 and extent.size.y < 0.2,
 		"a building-less chunk still brings its ground and its road (a mesh of its own) to the 3D view, the road just above the ground")
@@ -4039,7 +3969,6 @@ func test_buildings_3d() -> void:
 	map.clear()
 	check(map.buildings_3d.instance_count() == 0, "the ground goes with its chunk")
 	map.free()
-	MapChunk.outdoor_3d = false
 	# rtx-scene-readiness step 2: outward normals, and every car vertex tagged with its part's material
 	var up_tri := {"verts": PackedVector3Array(), "colors": PackedColorArray(), "roof_mask": PackedVector2Array()}
 	B3._tri(up_tri, Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(0, 1, 1), Color.WHITE, Vector3.UP)
@@ -4065,9 +3994,7 @@ func test_buildings_3d() -> void:
 	var rail_renderer := B3.new()
 	rail_renderer._cars_root = Node3D.new()
 	rail_renderer.add_child(rail_renderer._cars_root)
-	var old_opaque: bool = B3.opaque
 	var old_view_centre: Vector2 = B3.view_centre
-	B3.opaque = true
 	B3.view_centre = Vector2.ZERO
 	rail_renderer.vehicle("train", Vector2.ZERO, 0.0, 19.0, 3.2, Color.WHITE, 0, 0.0, {"profile": "locomotive"})
 	rail_renderer.vehicle("train", Vector2(4.0, 0.0), 0.0, 24.0, 3.2, Color.WHITE, 0, 0.0, {"profile": "family"})
@@ -4075,7 +4002,6 @@ func test_buildings_3d() -> void:
 		"close trains use separate locomotive and passenger coach models")
 	check(rail_renderer._model_nodes["train_coach"][0].get_meta("paint_materials")[0].albedo_color == B3.RS.TRAIN_PROFILES["family"][0],
 		"train coach paint follows its simulation profile")
-	B3.opaque = old_opaque
 	B3.view_centre = old_view_centre
 	rail_renderer.free()
 	var parts: Array = Array(taxi["part"]).map(func(v): return int(v.x))
@@ -4225,7 +4151,6 @@ func test_buildings_3d() -> void:
 		"canopy": PackedVector3Array(), "canopy_colors": PackedColorArray()}
 	B3._structures(foam, {"shore_foam": [[PackedVector2Array([Vector2(0, 0), Vector2(10, 0)]), 0.5]]})
 	check(foam["road"].size() == 6 and foam["road_uv"][0].x == B3.ROAD_FOAM and is_equal_approx(foam["road_uv2"][0].x, 0.5), "shore foam: a strip on the water, its shore distance")
-	MapChunk.buildings_3d = false
 
 
 func _ferris_surface_crosses(vertices:PackedVector3Array, point:Vector3, direction:Vector3, half:float) -> bool:
@@ -4261,8 +4186,8 @@ func test_picnic_table_geometry_preserved() -> void:
 		var built:=B3.build([],[],Vector2.ZERO,[],[],input)
 		check(built.deck==expected.deck and built.deck_colors==expected.deck_colors,"picnic final grounded geometry")
 		check(built==B3.build([],[],Vector2.ZERO,[],[],input),"picnic stable rebuild")
-	var flags:=[MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true;MapChunk.outdoor_3d=true;MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map:=MapLayer.new();root.add_child(map)
 	var row:={"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"picnic_table",0.73]]}
 	map.add_chunk(row.duplicate(true));var faces:=[]
@@ -4275,7 +4200,7 @@ func test_picnic_table_geometry_preserved() -> void:
 	for mesh:MeshInstance3D in map._chunks["0_0"].meshes_3d:replacement.append(mesh.mesh.get_faces())
 	check(faces==replacement,"picnic chunk reload stable")
 	check(map._chunks["0_0"].meshes_3d.any(func(mesh):return mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON),"picnic deck casts shadows")
-	map.free();MapChunk.buildings_3d=flags[0];MapChunk.outdoor_3d=flags[1];MapChunk.build_async=flags[2]
+	map.free();MapChunk.build_async=was_async
 
 
 func _bicycle_rack(at := Vector2.ZERO, angle := 0.0) -> Dictionary:
@@ -4322,8 +4247,8 @@ func test_bicycle_parking_geometry_preserved() -> void:
 		var built:=B3.build([],[],Vector2.ZERO,[],[],input)
 		check(built.deck==expected.deck and built.deck_colors==expected.deck_colors,"rack final grounded geometry")
 		check(built==B3.build([],[],Vector2.ZERO,[],[],input),"rack rebuild stable")
-	var flags:=[MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true;MapChunk.outdoor_3d=true;MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map:=MapLayer.new();root.add_child(map)
 	var row:={"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"bicycle_parking",0.73]]}
 	map.add_chunk(row.duplicate(true));var faces:=[]
@@ -4336,7 +4261,7 @@ func test_bicycle_parking_geometry_preserved() -> void:
 	for mesh:MeshInstance3D in map._chunks["0_0"].meshes_3d:replacement.append(mesh.mesh.get_faces())
 	check(faces==replacement,"rack chunk reload stable")
 	check(map._chunks["0_0"].meshes_3d.any(func(mesh):return mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON),"rack deck casts shadows")
-	map.free();MapChunk.buildings_3d=flags[0];MapChunk.outdoor_3d=flags[1];MapChunk.build_async=flags[2]
+	map.free();MapChunk.build_async=was_async
 
 
 func _tent_mesh(at := Vector2.ZERO, angle := 0.0) -> Dictionary:
@@ -4366,7 +4291,8 @@ func test_caravan_with_car_recognizable_geometry() -> void:
 
 
 func test_caravan_with_car_geometry_preserved() -> void:
-	var originals:={"bench": "b52d6f3e50b0aec3e4f622ea3a086a6b1effc43b64db23248494ac85c52b9498", "camper_van": "ba9a514c541cbce14020f47f2634623347ed7d44ccd2a095678d8acce8eb81c6", "caravan": "e9ac57d9ded073a793cd11be117c3aeec77f9144bfa0cb875a6e3f3af2625ed8", "live_car": "ea429f027e99827285d7cc75b0dafab58a8b73ae0e568fd144e2b6c6a1f5cd2a", "live_trailer": "f6ec4517079da98029bf5648abb73fb1e4ed65fe57f517bd29645b5ff62d5b66", "tent": "4229eff0efe46af8aa5439790f0438f30d92f4f528d4b7603fae8491c5ec0db5"}
+	# Live controls use the supported shaded vertex colors, without legacy baked lighting.
+	var originals:={"bench": "b52d6f3e50b0aec3e4f622ea3a086a6b1effc43b64db23248494ac85c52b9498", "camper_van": "ba9a514c541cbce14020f47f2634623347ed7d44ccd2a095678d8acce8eb81c6", "caravan": "e9ac57d9ded073a793cd11be117c3aeec77f9144bfa0cb875a6e3f3af2625ed8", "live_car": "90c6b26cada9f6176bb454ab2e5403896302ffa4b0146aef0ee3376c7efdc6ee", "live_trailer": "26ccd95650217a75b79088364d9e87229ada62783f64474c00c1ac41fa672ba5", "tent": "4229eff0efe46af8aa5439790f0438f30d92f4f528d4b7603fae8491c5ec0db5"}
 	for kind:String in originals:
 		var control:={"deck":PackedVector3Array(),"deck_colors":PackedColorArray()}
 		if kind.begins_with("live_"):
@@ -4387,8 +4313,8 @@ func test_caravan_with_car_geometry_preserved() -> void:
 		var built:=B3.build([],[],Vector2.ZERO,[],[],input)
 		check(built.deck==expected.deck and built.deck_colors==expected.deck_colors,"combination final ground placement")
 		check(built==B3.build([],[],Vector2.ZERO,[],[],input),"combination stable rebuild")
-	var flags:=[MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true;MapChunk.outdoor_3d=true;MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map:=MapLayer.new();root.add_child(map)
 	var row:={"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"caravan_with_car",0.73]]}
 	map.add_chunk(row.duplicate(true));var faces:=[]
@@ -4400,7 +4326,7 @@ func test_caravan_with_car_geometry_preserved() -> void:
 	map.add_chunk(row.duplicate(true));replacement.clear()
 	for mesh:MeshInstance3D in map._chunks["0_0"].meshes_3d:replacement.append(mesh.mesh.get_faces())
 	check(faces==replacement,"combination chunk reload stable")
-	map.free();MapChunk.buildings_3d=flags[0];MapChunk.outdoor_3d=flags[1];MapChunk.build_async=flags[2]
+	map.free();MapChunk.build_async=was_async
 
 
 func _check_ride_kit(kind: String, triangles: int) -> void:
@@ -4526,8 +4452,8 @@ func test_roller_coaster_geometry_preserved() -> void:
 	var empty := {"deck":PackedVector3Array(),"deck_colors":PackedColorArray()}
 	B3.attractions(empty,[["roller_coaster",PackedVector2Array([Vector2.ZERO,Vector2.ONE])]])
 	check(empty.deck.is_empty(),"short-loop guard retained")
-	var flags := [MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true;MapChunk.outdoor_3d=true;MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map := MapLayer.new();root.add_child(map)
 	var points := []
 	for p: Vector2 in _coaster_test_loop(48,Vector2(50,50)):points.append([p.x,p.y])
@@ -4542,7 +4468,7 @@ func test_roller_coaster_geometry_preserved() -> void:
 	map.add_chunk(row.duplicate(true));replaced.clear()
 	for mesh: MeshInstance3D in map._chunks["0_0"].meshes_3d:replaced.append(mesh.mesh.get_faces())
 	check(faces==replaced,"coaster chunk reload stable")
-	map.free();MapChunk.buildings_3d=flags[0];MapChunk.outdoor_3d=flags[1];MapChunk.build_async=flags[2]
+	map.free();MapChunk.build_async=was_async
 
 
 ## VQA-020: actual broad board triangles must face both directions of the road.
@@ -4609,8 +4535,8 @@ func test_crossbuck_geometry_preserved() -> void:
 				check(built.deck==shifted and built==B3.build([],[],Vector2.ZERO,[],[],input),"crossbuck final grounded build/rebuild preserved")
 				for i in range(0,built.deck.size(),3):
 					check((built.deck[i+1]-built.deck[i]).cross(built.deck[i+2]-built.deck[i]).length()>0.00001 and absf(built.normals.deck[i].length()-1.0)<0.0001,"crossbuck face winding/normals nondegenerate")
-	var flags := [MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true;MapChunk.outdoor_3d=true;MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map := MapLayer.new(); root.add_child(map)
 	var row := {"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"level_crossing",0.73]]}
 	map.add_chunk(row.duplicate(true))
@@ -4626,7 +4552,7 @@ func test_crossbuck_geometry_preserved() -> void:
 	map.add_chunk(row.duplicate(true));replaced.clear()
 	for mesh: MeshInstance3D in map._chunks["0_0"].meshes_3d:replaced.append(mesh.mesh.get_faces())
 	check(faces==replaced,"crossbuck reload stable")
-	map.free();MapChunk.buildings_3d=flags[0];MapChunk.outdoor_3d=flags[1];MapChunk.build_async=flags[2]
+	map.free();MapChunk.build_async=was_async
 
 
 ## VQA-019: intersect actual leg triangles independently of the builder's section layout.
@@ -4696,8 +4622,8 @@ func test_power_tower_geometry_preserved() -> void:
 		for v: Vector3 in control.deck: values.append_array(PackedInt32Array([roundi(v.x*1000),roundi(v.y*1000),roundi(v.z*1000)]))
 		for c: Color in control.deck_colors: values.append(c.to_rgba32())
 		check(values.to_byte_array().hex_encode().sha256_text() == original_hashes[kind], "unaffected %s geometry and colours preserved" % kind)
-	var old_flags := [MapChunk.buildings_3d,MapChunk.outdoor_3d,MapChunk.build_async]
-	MapChunk.buildings_3d=true; MapChunk.outdoor_3d=true; MapChunk.build_async=false
+	var was_async := MapChunk.build_async
+	MapChunk.build_async=false
 	var map := MapLayer.new()
 	root.add_child(map)
 	var row := {"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[25.0,25.0,"power_tower",0.73,22.0]]}
@@ -4715,7 +4641,7 @@ func test_power_tower_geometry_preserved() -> void:
 	rebuilt=map._chunks["0_0"].meshes_3d.filter(func(m): return m.mesh.get_aabb().size.y>20.0)[0]
 	check(rebuilt.mesh.get_faces()==before, "tower chunk reload preserves geometry")
 	map.free()
-	MapChunk.buildings_3d=old_flags[0]; MapChunk.outdoor_3d=old_flags[1]; MapChunk.build_async=old_flags[2]
+	MapChunk.build_async=was_async
 
 
 
@@ -4779,7 +4705,6 @@ func test_water_ice_follows_lake_ice_holds() -> void:
 
 
 func test_shop_lights() -> void:
-	MapChunk.buildings_3d = true
 	var map := MapLayer.new()
 	root.add_child(map)
 	var style := [[83, 86, 87], 0, 6.0, [], [139, 139, 137], 1, 4]
@@ -4809,11 +4734,9 @@ func test_shop_lights() -> void:
 			[[[83, 86, 87], 0, 6.0, [], [139, 139, 137], 1, 4, 0, status]], Vector2.ZERO)
 		check(int(arrays["window"][2] / 10000.0) - 1 == status, "per-building shop state is encoded in the shared wall shader")
 	map.free()
-	MapChunk.buildings_3d = false
 
 
 func test_resent_chunk_buildings() -> void:
-	MapChunk.buildings_3d = true
 	var style := [[92, 57, 48], 0, 10.0, [], [158, 105, 82], 3, 0]
 	var message := func(buildings: Array) -> Dictionary:
 		return JSON.parse_string(JSON.stringify({"chunk_id": "0_0", "bounds": [0, 0, 100, 100], "buildings": buildings,
@@ -4835,7 +4758,12 @@ func test_resent_chunk_buildings() -> void:
 		and chunk.meshes_3d.all(func(n): return n.get_parent() != null), "then they give way to the new ones")
 	var kept: Array = chunk.meshes_3d.duplicate()
 	map.replace_chunk(message.call([]))
-	check(kept.all(func(n): return not is_instance_valid(n)), "resent without buildings: the old ones go at once")
+	var cleared = map._chunks["0_0"]
+	while not WorkerThreadPool.is_task_completed(cleared._building_task):
+		OS.delay_msec(1)
+	cleared._meshes_ready(MapChunk._build_3d_timed([], [], cleared._origin, [], [], {"rect": cleared._bounds_rect}))
+	check(kept.all(func(n): return not is_instance_valid(n)) and cleared._volumes["stats"]["buildings"] == 0,
+		"resent without buildings: the old ones give way to the replacement ground")
 	MapChunk.build_async = false
 	map.replace_chunk(message.call([house]))
 	kept = map._chunks["0_0"].meshes_3d.duplicate()
@@ -4881,7 +4809,6 @@ func test_resent_chunk_buildings() -> void:
 		and B3._cut(window, pieces[2], 4).size() == 12 and B3._cut(PackedVector2Array(), pieces[1]).is_empty(),
 		"a dense surface is uploaded in whole-triangle pieces, per-vertex arrays cut alike")
 	map.free()
-	MapChunk.buildings_3d = false
 
 
 func _on_outline(p: Vector2, polygon: PackedVector2Array) -> bool:
@@ -4940,19 +4867,11 @@ func test_performance_paths() -> void:
 			check(not (is_equal_approx(line[i - 1].y, -500.0) and is_equal_approx(line[i].y, -500.0)), "south chunk edge is not a shoreline")
 
 
-	# Dry: no wet overlays drawn; no lightning: no full-screen flash.
+	# Road wetness is carried by the material, with no canvas overlay.
 	chunk.set_wetness(0.0)
-	check(not chunk._wet.visible, "dry roads: the wet overlay is not drawn at all")
+	check(chunk._wetness == 0.0, "dry road state")
 	chunk.set_wetness(0.6)
-	check(chunk._wet.visible, "wet: it is")
-	var was_3d := [MapChunk.outdoor_3d, MapChunk.buildings_3d]
-	MapChunk.outdoor_3d = true
-	MapChunk.buildings_3d = true
-	chunk.set_wetness(0.6)
-	check(not chunk._wet.visible and not chunk._puddles.visible, "3D view, rain: no 2D wet overlay or puddles over the cars (the road mesh has them)")
-	MapChunk.outdoor_3d = was_3d[0]
-	MapChunk.buildings_3d = was_3d[1]
-	chunk.set_wetness(0.6)
+	check(chunk._wetness == 0.6 and chunk.get_children().all(func(node): return not node is Node2D), "wet roads retain state without canvas overlays")
 	const RS := preload("res://render_style.gd")
 	var same_blend := true
 	for wetness in [0.1, 0.15, 0.4, 1.0]:
@@ -4964,25 +4883,8 @@ func test_performance_paths() -> void:
 	check(same_blend, "the one-pass wet overlay blends a road as the darkening and then the sheen did")
 	map.free()
 
-	# Buildings built on a worker: nothing drawn until ready, then exactly what in-place building gives.
-	MapChunk.build_async = true
-	var style := [[92, 57, 48], 0, 10.0, [], [158, 105, 82], 3, 0]
-	var message: Dictionary = JSON.parse_string(JSON.stringify({"chunk_id": "0_0", "bounds": [0, 0, 500, 500],
-		"buildings": [[[10, 10], [30, 10], [30, 30], [10, 30]]], "building_styles": [style]}))
-	var async_chunk = MapChunk.new()
-	async_chunk.setup(message, Vector2.ZERO)
-	check(async_chunk.building_node != null and async_chunk._building_task >= 0, "the build runs on a worker")
-	while not WorkerThreadPool.is_task_completed(async_chunk._building_task):
-		OS.delay_msec(1)
-	var built: Dictionary = MapChunk._build_timed([async_chunk._data["buildings"][0]], [style], Vector2.ZERO)
-	async_chunk._buildings_ready(built)
-	MapChunk.build_async = false
-	var sync_chunk = MapChunk.new()
-	sync_chunk.setup(message.duplicate(true), Vector2.ZERO)
-	check(async_chunk._volumes["points"] == sync_chunk._volumes["points"] and async_chunk._volumes["stats"] == sync_chunk._volumes["stats"],
-		"the worker builds the same buildings as in place")
-	async_chunk.free()
-	sync_chunk.free()
+	# Worker/main-thread mesh publication and parity are exercised asynchronously by
+	# world_render_lifecycle.gd::test_chunk_refresh_and_markings.
 
 	# Complete jobs in controlled orders, including replacements and reconnects.
 	var sim := SimClient.new()
@@ -5141,67 +5043,17 @@ func test_environment_ambience() -> void:
 	map.free()
 
 
-func test_forest_canopy() -> void:
-	var map := MapLayer.new()
-	root.add_child(map)
-	map.add_chunk({"chunk_id": "0_0", "bounds": [0, 0, 500, 500], "roads": [], "railways": [], "trees": [],
-		"landuse": [[[40, 78, 42], 1, [[0, 0], [500, 0], [500, 500], [0, 500]], "forest"]]})
-	var chunk = map._chunks["0_0"]
-	check(chunk._data["trees"].is_empty() and chunk._trees == null, "a dense canopy creates no individual tree records or tree nodes")
-	check(chunk.get_child_count() < 10 and chunk._season_layers.size() == 2, "a quarter square kilometre of forest uses a fixed number of nodes")
-	check(chunk._season_layers[0].z_index == 13 and chunk._season_layers[0].material.shader == MapChunk.FOREST_MATERIAL.shader, "forest crowns render over cars and tracks using the canopy shader")
-	chunk._data["landuse"].append([[100, 140, 70], 1, PackedVector2Array([Vector2(100, -100), Vector2(150, -100), Vector2(150, -150), Vector2(100, -150)]), "grass"])
-	chunk._data["roads"] = [{"points": PackedVector2Array([Vector2(0, -250), Vector2(500, -250)]), "half_width_m": 4.0}]
-	var mask: Image = chunk._forest_mask().get_image()
-	check(mask.get_pixel(50, 450).r > 0.9, "forest interiors retain overhead crowns")
-	check(mask.get_pixel(125, 375).r < 0.1, "smaller landuse clearings cut holes in overhead crowns")
-	check(mask.get_pixel(200, 250).r < 0.1 and mask.get_pixel(200, 240).r > 0.9, "roads remove crowns only along their corridor")
-	map.add_chunk({"chunk_id": "1_0", "bounds": [500, 0, 1000, 500], "roads": [], "railways": [], "trees": [],
-		"landuse": [[[108, 120, 78], 1, [[500, 0], [1000, 0], [1000, 500], [500, 500]], "scrub"]]})
-	var scrub = map._chunks["1_0"]
-	check(scrub._season_layers.size() == 2 and scrub._season_layers[0].z_index == 13, "scrub creates the same overhead canopy as forests")
-	check(scrub._forest_mask().get_image().get_pixel(250, 250).g > 0.9, "scrub interiors retain canopy coverage, in scrub's own mask channel")
-	check(scrub._season_layers[0].material.shader == MapChunk.FOREST_MATERIAL.shader, "scrub draws through the canopy shader, as its own kind")
-	map.add_chunk({"chunk_id": "4_0", "bounds": [2000, 0, 2500, 500], "roads": [], "railways": [], "trees": [],
-		"landuse": [[[100, 118, 76], 1, [[2000, 0], [2500, 0], [2500, 500], [2000, 500]], "shrubbery"]]})
-	var shrubs = map._chunks["4_0"]
-	check(shrubs._season_layers.size() == 2 and shrubs._season_layers[0].z_index == 13, "mapped shrubbery creates bush crowns instead of only a ground fill")
-	check(shrubs._forest_mask().get_image().get_pixel(250, 250).g > 0.9 and MapChunk.canopy_kind(shrubs._data.landuse[0]) == 1, "shrubbery uses the scrub mask channel and bush shader kind")
-	map.add_chunk({"chunk_id": "2_0", "bounds": [1000, 0, 1500, 500], "roads": [], "railways": [], "trees": [],
-		"landuse": [[[118, 130, 96], 1, [[1000, 0], [1500, 0], [1500, 500], [1000, 500]], "wetland"]]})
-	var bog = map._chunks["2_0"]
-	var bog_mask: Image = bog._forest_mask().get_image()
-	check(bog_mask.get_pixel(250, 250).b > 0.9 and bog_mask.get_pixel(250, 250).r < 0.1, "a wetland has its own mask channel: its pines are not forest crowns")
-	check(bog._season_layers.size() == 2 and bog._season_layers[0].z_index == 13, "a wetland gets the canopy layer for its scattered pines")
-	var bog_spots: Array = MapChunk.Detail.wetland_spots(PackedVector2Array([Vector2(0, 0), Vector2(200, 0), Vector2(200, -200), Vector2(0, -200)]))
-	check(bog_spots.any(func(spot): return spot[2] == 0) and bog_spots.any(func(spot): return spot[2] > 0), "a bog's ground has pools and tussocks")
-	check(bog_spots.all(func(spot): return Rect2(0, -200, 200, 200).has_point(spot[0])), "all inside the bog")
-	MapChunk.forest_canopy = false
-	map.add_chunk({"chunk_id": "3_0", "bounds": [1500, 0, 2000, 500], "roads": [], "railways": [], "trees": [],
-		"landuse": [[[118, 130, 96], 1, [[1500, 0], [2000, 0], [2000, 500], [1500, 500]], "wetland"]]})
-	var plain_bog = map._chunks["3_0"]
-	check(plain_bog._season_layers.size() == 1 and plain_bog._wetland_spots.is_empty(), "with the forest switch off a wetland is its flat fill: no pines, pools or tussocks")
-	MapChunk.forest_canopy = true
-	var wildlife := preload("res://wildlife.gd")
-	check(wildlife.habitat(0, 0, true) == "rural", "unmapped forest trees still provide rural wildlife habitat")
-	check(wildlife.habitat(30, 0, false) == "urban", "urban wildlife habitat is unchanged")
-	map.free()
-
-
 ## car-model-lod-pop: draws `draw` on a fresh opaque renderer centred at 0 and returns it.
 func _model_frame(draw: Callable) -> Node2D:
 	var renderer: Node2D = B3.new()
 	renderer._cars_root = Node3D.new()
 	renderer.add_child(renderer._cars_root)
-	var old_opaque: bool = B3.opaque
 	var old_centre: Vector2 = B3.view_centre
-	B3.opaque = true
 	B3.view_centre = Vector2.ZERO
 	renderer._car_meshes.clear()  # a shared cache: only this frame's bodies count
 	renderer.begin_cars()
 	draw.call(renderer)
 	renderer.end_cars()
-	B3.opaque = old_opaque
 	B3.view_centre = old_centre
 	return renderer
 
@@ -5380,21 +5232,16 @@ func test_cloud_coverage_mapping() -> void:
 
 
 func test_sky_material_takes_cloud_cover() -> void:
-	var old_opaque: bool = B3.opaque
-	B3.opaque = true
 	var r: Node2D = B3.new()
 	root.add_child(r)  # _ready needs the gameplay viewport
 	r.set_cloud_cover(0.9)
 	var material: Material = r._camera.environment.sky.sky_material
 	check(material is ShaderMaterial and is_equal_approx(material.get_shader_parameter("coverage"), Daylight.cloud_coverage(0.9)), "the sky's coverage follows cloud cover")
-	B3.opaque = old_opaque
 	r.free()
 
 
 ## docs/specs/sun-moon-in-sky.md: the sun and moon discs' uniforms follow the server's alt/az.
 func test_sky_bodies_uniforms() -> void:
-	var old_opaque: bool = B3.opaque
-	B3.opaque = true
 	var r: Node2D = B3.new()
 	root.add_child(r)
 	r.set_sky_bodies(30.0, 180.0, 10.0, 90.0, 0.5)
@@ -5404,7 +5251,6 @@ func test_sky_bodies_uniforms() -> void:
 	check(is_equal_approx(material.get_shader_parameter("moon_illumination"), 0.5) and material.get_shader_parameter("sun_visible") == 1.0, "illumination and visibility are set")
 	r.set_sky_bodies(-5.0, 0.0, -2.0, 0.0, 0.5)
 	check(material.get_shader_parameter("sun_visible") == 0.0 and material.get_shader_parameter("moon_visible") == 0.0, "bodies below the horizon are hidden")
-	B3.opaque = old_opaque
 	r.free()
 
 

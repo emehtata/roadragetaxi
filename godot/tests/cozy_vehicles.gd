@@ -9,7 +9,7 @@ func run()->void:
 	check(B3.MODEL_SCENES.tractor.resource_path=="res://assets/vehicles/cozy_vehicles/tractor.glb","tractor selects kit source")
 	var scale:=B3.model_scale("tractor",4.0,2.2)
 	check(is_equal_approx(scale.x,scale.y) and is_equal_approx(scale.y,scale.z),"tractor uniformly scaled")
-	B3.use_shaded();var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
+	var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
 	var reused:Node3D
 	for plough:bool in [false,true,false,true]:
 		for bits:int in [0,1,3,4,8,16,31]:

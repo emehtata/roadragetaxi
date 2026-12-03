@@ -21,7 +21,7 @@ func _run() -> void:
 	root.add_child(game)
 	await process_frame
 
-	test_default_is_3d()
+	test_default_is_3d(game)
 	test_camera_keys(game)
 	test_on_foot_3_and_1_first_person(game)
 	test_on_foot_2_top_down(game)
@@ -31,9 +31,10 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func test_default_is_3d() -> void:
-	check(MapChunk.outdoor_3d, "no args: outdoor_3d is true")
-	check(Buildings3D.opaque, "no args: Buildings3D.opaque is true")
+func test_default_is_3d(game: Node) -> void:
+	var renderer: Node = game.map_layer.buildings_3d
+	check(renderer != null and renderer._world is Node3D, "no args: shared 3D world exists")
+	check(renderer._view == root and renderer._camera.current, "no args: gameplay viewport owns the active 3D camera")
 
 
 func test_camera_keys(game: Node) -> void:

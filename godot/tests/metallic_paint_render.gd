@@ -16,7 +16,6 @@ func run() -> void:
 	root.size = Vector2i(1200, 400)
 	var args := OS.get_cmdline_user_args()
 	var prefix: String = args[0] if not args.is_empty() else "/tmp/metallic-paint"
-	B3.use_shaded()
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 16.0

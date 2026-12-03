@@ -1,6 +1,5 @@
-## godot-21 prototype: buildings as real 3D volumes, seen by a top-down
-## perspective camera (GTA1/GTA2 did the same) and composited into the 2D
-## world as a texture. The ground plane y = 0 maps 1:1 onto the 2D map:
+## The shared outdoor 3D world and camera, rendered directly by the gameplay
+## viewport. Layer coordinates map onto the ground plane:
 ##
 ##   2D layer (x, y)  ->  3D (x, 0, y)      (y down on screen = +z)
 ##
@@ -10,8 +9,7 @@
 ## pushed out from the view centre by r * h / (D - h). Facades open toward the
 ## centre and change continuously, with no wall selection anywhere.
 ##
-## One ArrayMesh per chunk (walls, roofs, windows, doors), and one for its lit
-## windows, both seen by the one camera (godot-final-09: no second pass).
+## Chunk meshes, lights, particles and pooled bodies share that world.
 extends Node2D
 
 const BS := preload("res://building_style.gd")
@@ -30,29 +28,16 @@ const LAYER_BUILDINGS := 1
 # ordinary window colour (day) to lit (night) - no second camera, viewport,
 # occluders or composite. Bright, so they read through the night tint.
 const WINDOW_LIT_NIGHT := Color8(255, 222, 142)
-# rrt-018-shadows: the sun lights only a ground plane (the buildings are
-# unshaded, their light is baked into their colours); the buildings cast
-# its shadows. A second view of the SAME 3D world sees nothing but that
-# plane - white in the sun, darker in shadow - and is multiplied over the map
-# under the buildings (z 6). The Compatibility renderer has no working
-# shadow_to_opacity, so the shadows can't be alpha in the building view.
-const LAYER_SHADOW_GROUND := 2
-const SHADOW_DARKNESS := 0.45  # how much a shadow darkens the ground in full, clear-sky sunlight
-const SHADOW_VIEW_SCALE := 2  # the shadow view renders at 1/2 resolution, smoothed up (shadows need no more)
-const SHADOW_GROUND_MARGIN := 1.3  # the plane covers this times the view (the camera moves between frames)
+const SHADOW_VIEW_MARGIN := 1.3  # shadow reach includes camera movement between frames
 
-var _view: Viewport  # the gameplay viewport (opaque, the supported world) or the legacy 2D mode's SubViewport
-var _world: Node  # every 3D child: a Node3D in the gameplay viewport, or the legacy SubViewport itself
+var _view: Viewport  # the gameplay viewport
+var _world: Node3D  # every outdoor 3D child lives in this shared world
 var _camera: Camera3D
-var _sprite: Sprite2D
 var _sun: DirectionalLight3D
-var _shadow_ground: MeshInstance3D
-var _shadow_view: SubViewport
-var _shadow_camera: Camera3D
-var _shadow_sprite: Sprite2D
 var _sun_key := Vector3(INF, INF, INF)  # the (altitude, azimuth, cloud) applied last
 var _surface_pixels_per_m := -1.0
 var shadows_enabled := true
+var map_level := 0  # authoritative visible map level; actors/effects manage their own membership
 var sky_wind := Vector2.ZERO  # m/s, the clouds' drift (main.gd)
 var precip_kind := ""  # main.gd: "" underground, clear or with precipitation off
 var precip_intensity := 0.7
@@ -85,103 +70,74 @@ const EYE_TRANSITION_S := 0.6  # getting out of the taxi or back in: the eye gli
 var _eye_from := Transform3D()
 var _eye_blend := 1.0
 var test_eye := {}  # visual tests only: "at" (layer point, else the windshield), "height" m above the ground there, "yaw" rad left of the heading
-static var opaque := false  # --outdoor-3d (use_shaded): the view draws its own ground, shaded by real lights
 const GROUND := Color(0.27, 0.33, 0.25)  # map_layer._draw_ground's open ground
+const UNDERGROUND_BACKGROUND := Color8(34, 34, 38)
 const SUN_ENERGY := 1.0  # --outdoor-3d light: full clear-sky sun, plus the ambient fill below
 const AMBIENT_ENERGY := 0.45
 const DISC_RADIUS_DEG := 1.0  # the sky's Sun and Moon discs (0.27 true, enlarged for readability)
 
 
-static func _make_material(flat := false) -> Material:
-	if not flat:
+static func _make_level_road_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.roughness = 1.0
+	return material
+
+
+static func _make_material(emissive := false) -> Material:
+	if not emissive:
 		var roof := ShaderMaterial.new()
-		roof.shader = preload("res://building_snow.gdshader")
+		var shader := Shader.new()
+		shader.code = preload("res://building_snow.gdshader").code.replace("render_mode unshaded, cull_back;", "render_mode cull_back;") \
+			.replace("mix(COLOR.rgb,", "mix(pow(COLOR.rgb, vec3(2.2)),")
+		roof.shader = shader
+		roof.set_shader_parameter("ambient", Color.WHITE)
 		return roof
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_BACK  # godot-22: _tri winds every triangle toward its outward side
 	m.vertex_color_use_as_albedo = true
-	m.albedo_color = lit_color(0.0) if flat else Color.WHITE  # times the vertex colours: the ambient light (set_light)
+	m.albedo_color = lit_color(0.0)  # lit windows/arena surfaces retain their own emission colour
 	return m
 
 
 func _ready() -> void:
-	if opaque:  # one Node3D world drawn by the gameplay viewport and its active Camera3D: no SubViewport, no composite
-		_view = get_viewport()
-		var root := Node3D.new()
-		root.name = "World3D"
-		add_child(root)
-		_world = root
-		_camera = _make_camera(LAYER_BUILDINGS)
-		root.add_child(_camera)
-		_camera.make_current()
-	else:
-		_view = _make_view(LAYER_BUILDINGS)
-		_world = _view
-		_camera = _view.get_child(0)
+	# Ownership is structural: even a directly constructed renderer uses the gameplay viewport.
+	_view = get_viewport()
+	_world = Node3D.new()
+	_world.name = "World3D"
+	add_child(_world)
+	_camera = _make_camera(LAYER_BUILDINGS)
+	_world.add_child(_camera)
+	_camera.make_current()
 	_precip = Precipitation3D.new()
 	_world.add_child(_precip)
-	if opaque:
-		var sky := Environment.new()  # off the loaded chunks: the 2D map's open ground
-		sky.background_mode = Environment.BG_COLOR
-		sky.background_color = GROUND
-		sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		sky.ambient_light_color = Color.WHITE
-		sky.ambient_light_energy = AMBIENT_ENERGY
-		sky.sky = Sky.new()  # what wet roads and water reflect (the camera never sees it: the ground fills the view)
-		sky.sky.sky_material = ShaderMaterial.new()
-		sky.sky.sky_material.shader = preload("res://sky_clouds.gdshader")
-		sky.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-		sky.glow_enabled = true  # step 4: lit lamps and windows (emission above 1) bloom a little
-		sky.glow_hdr_threshold = 1.0
-		sky.glow_intensity = 0.5
-		_view.positional_shadow_atlas_size = 4096  # the taxi's headlights' shadows
-		_camera.environment = sky
-		if preload("res://rtx_trial.gd").requested():
-			if not preload("res://rtx_trial.gd").configure(_view, sky, "outdoor"):
-				get_tree().quit(2)
-				return
-	if not opaque:
-		_sprite = _make_sprite(_view, 7)
+	var sky := Environment.new()  # off the loaded chunks: the 2D map's open ground
+	sky.background_mode = Environment.BG_COLOR
+	sky.background_color = GROUND
+	sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	sky.ambient_light_color = Color.WHITE
+	sky.ambient_light_energy = AMBIENT_ENERGY
+	sky.sky = Sky.new()  # what wet roads and water reflect (the camera never sees it: the ground fills the view)
+	sky.sky.sky_material = ShaderMaterial.new()
+	sky.sky.sky_material.shader = preload("res://sky_clouds.gdshader")
+	sky.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	sky.glow_enabled = true  # step 4: lit lamps and windows (emission above 1) bloom a little
+	sky.glow_hdr_threshold = 1.0
+	sky.glow_intensity = 0.5
+	_view.positional_shadow_atlas_size = 4096  # the taxi's headlights' shadows
+	_camera.environment = sky
+	if preload("res://rtx_trial.gd").requested():
+		if not preload("res://rtx_trial.gd").configure(_view, sky, "outdoor"):
+			get_tree().quit(2)
+			return
 	_sun = make_sun()
-	if opaque:
-		# The sun lights the drawn meshes and casts with the shadows-only copies
-		# straight onto them: no multiplied shadow overlay (it would shade twice).
-		_sun.layers = LAYER_BUILDINGS
-		_sun.light_cull_mask = LAYER_BUILDINGS
-		_sun.shadow_caster_mask = LAYER_BUILDINGS  # step 4: the drawn meshes cast (meshes(), car())
 	_world.add_child(_sun)
-	_shadow_ground = make_shadow_ground()
-	_world.add_child(_shadow_ground)
 	_cars_root = Node3D.new()
 	_world.add_child(_cars_root)
 	_cars_root.add_child(route_3d)
-	if opaque:
-		_make_lights()
-		return  # the sun's shadows land on the meshes themselves: no multiplied shadow view
-	_shadow_view = SubViewport.new()  # the same world: no building geometry twice
-	_shadow_view.world_3d = _view.find_world_3d()  # its own_world_3d (world_3d itself is unset)
-	_shadow_view.transparent_bg = false
-	_shadow_view.msaa_3d = Viewport.MSAA_DISABLED
-	_shadow_view.positional_shadow_atlas_size = 0
-	_shadow_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	_shadow_camera = Camera3D.new()
-	_shadow_camera.fov = FOV
-	_shadow_camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	_shadow_camera.cull_mask = LAYER_SHADOW_GROUND
-	_shadow_camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	var white := Environment.new()  # nothing there (off the plane): multiplied by 1, unchanged
-	white.background_mode = Environment.BG_COLOR
-	white.background_color = Color.WHITE
-	_shadow_camera.environment = white
-	_shadow_view.add_child(_shadow_camera)
-	add_child(_shadow_view)
-	_shadow_sprite = _make_sprite(_shadow_view, 6)  # under the buildings (7), over the ground and roads
-	var multiply := CanvasItemMaterial.new()
-	multiply.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
-	_shadow_sprite.material = multiply
-	_shadow_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_shadow_sprite.visible = false
+	_make_lights()
 
 
 ## The sun's light: one orthogonal shadow map (the top-down view needs no
@@ -193,28 +149,11 @@ static func make_sun() -> DirectionalLight3D:
 	sun.directional_shadow_blend_splits = false
 	sun.shadow_bias = 0.05
 	sun.shadow_normal_bias = 0.5
-	# All on the shadow view's layer: a camera culls the light itself and every
-	# caster outside its mask. The casters are shadows-only copies of the
-	# building meshes (meshes()), so the shadow view draws only the ground.
-	sun.layers = LAYER_SHADOW_GROUND
-	sun.light_cull_mask = LAYER_SHADOW_GROUND
-	sun.shadow_caster_mask = LAYER_SHADOW_GROUND
+	sun.layers = LAYER_BUILDINGS
+	sun.light_cull_mask = LAYER_BUILDINGS
+	sun.shadow_caster_mask = LAYER_BUILDINGS
 	sun.visible = false
 	return sun
-
-
-static func make_shadow_ground() -> MeshInstance3D:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2.ONE
-	var material := ShaderMaterial.new()
-	material.shader = preload("res://shadow_ground.gdshader")
-	var ground := MeshInstance3D.new()
-	ground.mesh = plane
-	ground.material_override = material
-	ground.layers = LAYER_SHADOW_GROUND
-	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ground.visible = false
-	return ground
 
 
 func set_shadows_enabled(on: bool) -> void:
@@ -238,23 +177,11 @@ func set_celestial_light(altitude_deg: float, azimuth_deg: float, strength: floa
 	if key.is_equal_approx(_sun_key):
 		return
 	_sun_key = key
-	var on := shadows_enabled and strength > 0.01
-	if opaque:  # the sun lights the scene even without shadows; its shadows land on the meshes themselves
-		# Without the sun the ambient light is all there is, at full strength as the unshaded path had it
-		_camera.environment.ambient_light_energy = lerpf(1.0, AMBIENT_ENERGY, clampf(strength, 0.0, 1.0))
-		_sun.visible = strength > 0.01
-		_sun.shadow_enabled = shadows_enabled
-		_sun.light_energy = strength * SUN_ENERGY
-		_sun.basis = sun_basis(Daylight.sun_direction(altitude_deg, azimuth_deg))
-		return
-	_sun.visible = on
-	_shadow_ground.visible = on
-	_shadow_sprite.visible = on
-	_shadow_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED  # no cost at night or overcast
-	if not on:
-		return
+	_camera.environment.ambient_light_energy = lerpf(1.0, AMBIENT_ENERGY, clampf(strength, 0.0, 1.0))
+	_sun.visible = strength > 0.01
+	_sun.shadow_enabled = shadows_enabled
+	_sun.light_energy = strength * SUN_ENERGY
 	_sun.basis = sun_basis(Daylight.sun_direction(altitude_deg, azimuth_deg))
-	_shadow_ground.material_override.set_shader_parameter("darkness", SHADOW_DARKNESS * strength)
 
 
 ## A light whose -z (where Godot's directional light shines) points away
@@ -264,17 +191,6 @@ static func sun_basis(towards_sun: Vector3) -> Basis:
 	return Basis.looking_at(-towards_sun, up)
 
 
-func _make_view(mask: int) -> SubViewport:
-	var view := SubViewport.new()
-	view.own_world_3d = true
-	view.transparent_bg = true
-	view.msaa_3d = Viewport.MSAA_DISABLED
-	view.positional_shadow_atlas_size = 0
-	view.add_child(_make_camera(mask))
-	add_child(view)
-	return view
-
-
 func _make_camera(mask: int) -> Camera3D:
 	var camera := Camera3D.new()
 	camera.fov = FOV
@@ -282,22 +198,6 @@ func _make_camera(mask: int) -> Camera3D:
 	camera.cull_mask = mask
 	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)  # looking down -y; screen up = -z = 2D up
 	return camera
-
-
-func _make_sprite(view: SubViewport, z: int) -> Sprite2D:
-	var sprite := Sprite2D.new()
-	sprite.texture = view.get_texture()
-	sprite.z_index = z
-	# Unshaded: the 3D view is lit already (set_light), not again. Premultiplied:
-	# see-through glass was blended over the view's clear background once
-	# already; a plain alpha blend did it twice and darkened the ground under it.
-	var material := CanvasItemMaterial.new()
-	material.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
-	material.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
-	sprite.material = material
-	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # one texel per screen pixel
-	add_child(sprite)
-	return sprite
 
 
 ## The camera height (metres) at which the ground plane fills a view
@@ -435,21 +335,16 @@ func _process(delta: float) -> void:
 	var height := camera_height(size.y / zoom.y)
 	_precip.ground_elevation = windshield_elevation if windshield_on else ground_elevation
 	_precip.set_weather(precip_kind, precip_intensity, sky_wind)
-	if opaque:
-		set_surface_scale(zoom.x * _view.scaling_3d_scale)
-		_sky_offset += (sky_wind + Vector2(1.5, 0.5)) * delta * 0.003  # the clouds drift with the wind, slowly even in a calm
-		_camera.environment.sky.sky_material.set_shader_parameter("wind_offset", _sky_offset)
-	if _sprite != null and _view.size != size:  # legacy 2D mode only: the gameplay viewport sizes itself
-		_view.size = size
+	set_surface_scale(zoom.x * _view.scaling_3d_scale)
+	_sky_offset += (sky_wind + Vector2(1.5, 0.5)) * delta * 0.003  # the clouds drift with the wind, slowly even in a calm
+	_camera.environment.sky.sky_material.set_shader_parameter("wind_offset", _sky_offset)
 	view_centre = centre
 	view_height = height
-	get_parent().canopies_moved(Rect2(centre - Vector2(size) / zoom / 2.0, Vector2(size) / zoom))
 	_camera.position = top_camera_position(centre, height, ground_elevation)
 	_camera.near = maxf(1.0, height * 0.02)
-	_camera.far = height * 2.0 + 10.0 if opaque else height + 1.0  # opaque: shadows on the ground (see the shadow camera below)
+	_camera.far = height * 2.0 + 10.0
 	if windshield_on:
-		if opaque:
-			_camera.environment.background_mode = Environment.BG_SKY
+		_camera.environment.background_mode = Environment.BG_SKY
 		var forward := Vector3(cos(windshield_heading), 0.0, -sin(windshield_heading))
 		_camera.position = windshield_camera_position(windshield_at, windshield_heading, eye_height, windshield_elevation, eye_ahead)
 		forward = Vector3(forward.x * cos(eye_pitch), sin(eye_pitch), forward.z * cos(eye_pitch))
@@ -467,29 +362,10 @@ func _process(delta: float) -> void:
 		_camera.near = 0.3 if chase_on else 0.08
 		_camera.far = 1200.0  # far enough to see a forest edge across an open field (the forest's far LOD starts at 400 m)
 	else:
-		if opaque:
-			_camera.environment.background_mode = Environment.BG_COLOR
+		_camera.environment.background_mode = Environment.BG_COLOR
 		_camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
 		_camera.fov = FOV
-	if _shadow_ground.visible:  # under the whole view; shadows only as far as the camera sees
-		if _shadow_view.size != size / SHADOW_VIEW_SCALE:
-			_shadow_view.size = size / SHADOW_VIEW_SCALE
-		_shadow_camera.position = _camera.position
-		_shadow_camera.near = _camera.near
-		# Far beyond the ground: with the ground at the far plane (as the
-		# building camera has it) the orthogonal shadow fit loses every shadow.
-		_shadow_camera.far = height * 2.0 + 10.0
-		_shadow_sprite.position = centre
-		_shadow_sprite.scale = _sprite.scale * SHADOW_VIEW_SCALE
-		var view_m := Vector2(size) / zoom
-		_shadow_ground.position = Vector3(centre.x, 0.0, centre.y)
-		_shadow_ground.scale = Vector3(view_m.x * SHADOW_GROUND_MARGIN, 1.0, view_m.y * SHADOW_GROUND_MARGIN)
-		_sun.directional_shadow_max_distance = Vector2(height, view_m.length() * 0.5 * SHADOW_GROUND_MARGIN).length()
-	elif opaque:  # shadows straight on the meshes: as far as the camera sees the ground
-		_sun.directional_shadow_max_distance = Vector2(height, (Vector2(size) / zoom).length() * 0.5 * SHADOW_GROUND_MARGIN).length()
-	if _sprite != null:
-		_sprite.position = centre
-		_sprite.scale = Vector2.ONE / zoom
+	_sun.directional_shadow_max_distance = Vector2(height, (Vector2(size) / zoom).length() * 0.5 * SHADOW_VIEW_MARGIN).length()
 
 
 ## Glide the eye from where it is now to its next place (main.gd: out of the taxi, back in).
@@ -505,45 +381,42 @@ func begin_eye_transition() -> void:
 ## windows fade from an ordinary window under that light to their own warm
 ## light as `level` (Daylight.artificial) rises - no geometry is rebuilt.
 func set_sky_color(color: Color) -> void:
-	if opaque:
-		var material: ShaderMaterial = _camera.environment.sky.sky_material
-		material.set_shader_parameter("sky_top_color", color.darkened(0.1))
-		material.set_shader_parameter("sky_horizon_color", color.lightened(0.2))
+	var material: ShaderMaterial = _camera.environment.sky.sky_material
+	material.set_shader_parameter("sky_top_color", color.darkened(0.1))
+	material.set_shader_parameter("sky_horizon_color", color.lightened(0.2))
 
 
 ## docs/specs/sun-moon-in-sky.md: the sky's sun and moon discs at the server's alt/az (not the
 ## light's direction, which follows the moon at night).
 func set_sky_bodies(sun_alt: float, sun_az: float, moon_alt: float, moon_az: float, moon_illum: float, eclipse := {}) -> void:
-	if opaque:
-		var material: ShaderMaterial = _camera.environment.sky.sky_material
-		var sun_dir := Daylight.sun_direction(sun_alt, sun_az, -90.0)
-		var moon_dir := Daylight.sun_direction(moon_alt, moon_az, -90.0)
-		var sun_radius := deg_to_rad(DISC_RADIUS_DEG)
-		var moon_radius := sun_radius
-		var obscuration := 0.0
-		if eclipse.get("active", false):  # docs/specs/solar-eclipse-sky.md: PyEphem's Sun and Moon, the discs and their offset on one display scale
-			var display_scale := DISC_RADIUS_DEG / float(eclipse.sun_radius)
-			sun_dir = Daylight.sun_direction(eclipse.sun_alt, eclipse.sun_az, -90.0)
-			moon_dir = Daylight.sun_direction(eclipse.moon_alt, eclipse.moon_az, -90.0)
-			var axis := sun_dir.cross(moon_dir)
-			moon_dir = sun_dir.rotated(axis.normalized(), deg_to_rad(float(eclipse.separation) * display_scale)) if axis.length() > 1e-9 else sun_dir
-			moon_radius = sun_radius * float(eclipse.moon_radius) / float(eclipse.sun_radius)
-			obscuration = float(eclipse.obscuration)
-			moon_alt = 90.0  # the Moon is up whenever the Sun is
-		material.set_shader_parameter("sun_dir", sun_dir)
-		material.set_shader_parameter("moon_dir", moon_dir)
-		material.set_shader_parameter("sun_radius", sun_radius)
-		material.set_shader_parameter("moon_radius", moon_radius)
-		material.set_shader_parameter("eclipse_obscuration", obscuration)
-		material.set_shader_parameter("eclipse_energy", Daylight.ambient_color(-3.0).get_luminance())  # a civil twilight sky at totality
-		material.set_shader_parameter("moon_illumination", moon_illum)
-		material.set_shader_parameter("moon_texture", MOON_TEXTURE)
-		material.set_shader_parameter("sun_visible", 1.0 if sun_alt > -0.833 else 0.0)
-		material.set_shader_parameter("moon_visible", 1.0 if moon_alt > 0.0 else 0.0)
+	var material: ShaderMaterial = _camera.environment.sky.sky_material
+	var sun_dir := Daylight.sun_direction(sun_alt, sun_az, -90.0)
+	var moon_dir := Daylight.sun_direction(moon_alt, moon_az, -90.0)
+	var sun_radius := deg_to_rad(DISC_RADIUS_DEG)
+	var moon_radius := sun_radius
+	var obscuration := 0.0
+	if eclipse.get("active", false):  # docs/specs/solar-eclipse-sky.md: PyEphem's Sun and Moon, the discs and their offset on one display scale
+		var display_scale := DISC_RADIUS_DEG / float(eclipse.sun_radius)
+		sun_dir = Daylight.sun_direction(eclipse.sun_alt, eclipse.sun_az, -90.0)
+		moon_dir = Daylight.sun_direction(eclipse.moon_alt, eclipse.moon_az, -90.0)
+		var axis := sun_dir.cross(moon_dir)
+		moon_dir = sun_dir.rotated(axis.normalized(), deg_to_rad(float(eclipse.separation) * display_scale)) if axis.length() > 1e-9 else sun_dir
+		moon_radius = sun_radius * float(eclipse.moon_radius) / float(eclipse.sun_radius)
+		obscuration = float(eclipse.obscuration)
+		moon_alt = 90.0  # the Moon is up whenever the Sun is
+	material.set_shader_parameter("sun_dir", sun_dir)
+	material.set_shader_parameter("moon_dir", moon_dir)
+	material.set_shader_parameter("sun_radius", sun_radius)
+	material.set_shader_parameter("moon_radius", moon_radius)
+	material.set_shader_parameter("eclipse_obscuration", obscuration)
+	material.set_shader_parameter("eclipse_energy", Daylight.ambient_color(-3.0).get_luminance())  # a civil twilight sky at totality
+	material.set_shader_parameter("moon_illumination", moon_illum)
+	material.set_shader_parameter("moon_texture", MOON_TEXTURE)
+	material.set_shader_parameter("sun_visible", 1.0 if sun_alt > -0.833 else 0.0)
+	material.set_shader_parameter("moon_visible", 1.0 if moon_alt > 0.0 else 0.0)
 
 
 func set_catalog_stars(state: Dictionary, pollution: float, sun_alt: float, moon_alt: float, illumination: float) -> void:
-	if not opaque: return
 	var key := [state,pollution,sun_alt,moon_alt,illumination]
 	if key==_star_key: return
 	_star_key = key.duplicate(true)
@@ -567,7 +440,6 @@ func set_catalog_stars(state: Dictionary, pollution: float, sun_alt: float, moon
 ## docs/planet-sky.md: the six planets' directions and display levels, only when an input changed; a state
 ## from an older server (no "planet_sky") hides the layer.
 func set_planets(state: Dictionary, pollution: float, sun_alt: float, moon_alt: float, illumination: float) -> void:
-	if not opaque: return
 	var key := [state.get("utc"), state.get("observer"), state.get("supported"), pollution, sun_alt, moon_alt, illumination]
 	if key == _planet_key: return
 	_planet_key = key
@@ -588,28 +460,15 @@ func set_planets(state: Dictionary, pollution: float, sun_alt: float, moon_alt: 
 
 
 func set_cloud_cover(cover: float) -> void:
-	if opaque:
-		_camera.environment.sky.sky_material.set_shader_parameter("coverage", Daylight.cloud_coverage(cover))
+	_camera.environment.sky.sky_material.set_shader_parameter("coverage", Daylight.cloud_coverage(cover))
 
 
 func set_light(level: float, ambient: Color) -> void:
-	if opaque:
-		_camera.environment.ambient_light_color = ambient
-		_camera.environment.background_color = GROUND * ambient  # off the loaded chunks: the open ground, as dark as the night
-		var daylight := clampf(ambient.get_luminance(), 0.0, 1.0)  # the sky reflected in wet roads and water dims with the day
-		_camera.environment.sky.sky_material.set_shader_parameter("energy", daylight)
-		_shared["material"].set_shader_parameter("lit_level", clampf(level, 0.0, 1.0))
-		return
-	_shared["material"].set_shader_parameter("ambient", ambient)
-	_shared["material"].set_shader_parameter("lit_level", clampf(level, 0.0, 1.0))  # the walls' own lit windows
-	_shared["glass"].albedo_color = Color(ambient.r, ambient.g, ambient.b)
-	_shared["ground"].albedo_color = Color(ambient.r, ambient.g, ambient.b)
-	_shared["lit"].albedo_color = lit_color(level, ambient)
-	if (level > 0.01) != _lit_on:  # the lit meshes in or out (by day they'd only cost)
-		_lit_on = level > 0.01
-		for node in _world.get_children():
-			if node is MeshInstance3D and node.material_override == _shared["lit"]:
-				node.visible = _lit_on
+	_camera.environment.ambient_light_color = ambient
+	_camera.environment.background_color = (UNDERGROUND_BACKGROUND if map_level < 0 else GROUND) * ambient
+	var daylight := clampf(ambient.get_luminance(), 0.0, 1.0)
+	_camera.environment.sky.sky_material.set_shader_parameter("energy", daylight)
+	_shared["material"].set_shader_parameter("lit_level", clampf(level, 0.0, 1.0))
 
 
 func set_arena_lights(on: bool) -> void:
@@ -617,7 +476,7 @@ func set_arena_lights(on: bool) -> void:
 	_shared["arena"].albedo_color = Color.WHITE
 	for node in _world.get_children():
 		if node is MeshInstance3D and node.material_override == _shared["arena"]:
-			node.visible = on
+			node.visible = _chunk_visible(node)
 
 
 var _lit_on := false
@@ -673,17 +532,43 @@ static func lit_color(level: float, ambient := Color.WHITE) -> Color:
 func add(instances: Array) -> void:
 	for node in instances:
 		if node.get_parent() == null:
-			if not node is GeometryInstance3D:  # a group (a chunk's trees)
-				pass
-			elif node.material_override == _shared["lit"]:
-				node.visible = _lit_on
-			elif node.material_override == _shared["arena"]:
-				node.visible = _arena_on
+			node.set_meta("chunk_geometry", true)
+			node.visible = _chunk_visible(node)
 			_world.add_child(node)
 
 
+func _chunk_visible(node: Node3D) -> bool:
+	if int(node.get_meta("map_level", 0)) != map_level:
+		return false
+	if node is MeshInstance3D:
+		if node.material_override == _shared["lit"]:
+			return _lit_on
+		if node.material_override == _shared["arena"]:
+			return _arena_on
+	return true
+
+
+func set_map_level(level: int) -> void:
+	if level == map_level:
+		return
+	map_level = level
+	_camera.environment.background_color = (UNDERGROUND_BACKGROUND if level < 0 else GROUND) * _camera.environment.ambient_light_color
+	for node in _world.get_children():
+		if node.has_meta("chunk_geometry"):
+			node.visible = _chunk_visible(node)
+	for node in _tracks.values():
+		node.visible = level == 0
+	if level != 0:
+		_hide_surface_lights()
+
+
+func _hide_surface_lights() -> void:
+	for light in _street_lights + _shop_lights + _flood_lights:
+		light.visible = false
+
+
 func instance_count() -> int:
-	return _world.get_child_count() - 5  # minus the camera, the precipitation, the sun, the shadow ground and the cars
+	return _world.get_children().filter(func(node): return node.has_meta("chunk_geometry")).size()
 
 
 ## godot-cars-3d: cars as 3D bodies in this view - the buildings' camera,
@@ -875,6 +760,9 @@ var _lamp_level := 0.0
 func set_area_lights(level: float, lamps: Array, shops: Array, floods: Array) -> void:
 	if _street_lights.is_empty():
 		return
+	if map_level != 0:
+		_hide_surface_lights()
+		return
 	var on := level > 0.01
 	_lamp_level = level
 	set_street_light_emission(level)
@@ -950,7 +838,7 @@ func fade_lamps(delta: float) -> void:
 		if w == 0.0 and _lamp_targets[i] == 0.0:
 			_lamp_keys[i] = Vector2.INF
 		var lamp: SpotLight3D = _street_lights[i]
-		lamp.visible = w > 0.0 and _lamp_level > 0.01
+		lamp.visible = map_level == 0 and w > 0.0 and _lamp_level > 0.01
 		if lamp.visible:
 			lamp.light_energy = LAMP_ENERGY * _lamp_level * w
 
@@ -988,7 +876,7 @@ func set_headlights(level: float, sources: Array) -> void:
 		spot.spot_attenuation = 0.8
 
 
-## Tyre tracks (entity_layer._draw_trail): each trail segment's lines as
+## Tyre tracks (entity_layer._refresh_trail): each trail segment's lines as
 ## flat strips 4 cm up - over the road markings, under the cars - owned by
 ## the segment's Node2D (gone with it), faded by its modulate (fresh snow).
 const TRACK_M := 0.04
@@ -1032,6 +920,7 @@ func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, w
 	var mesh: MeshInstance3D = _tracks[id]
 	mesh.mesh = _mesh(out["ground"], out["ground_colors"]) if not out["ground"].is_empty() else null
 	mesh.transparency = 1.0 - owner.modulate.a
+	mesh.visible = map_level == 0
 
 
 ## A vehicle kind drawn as a GLB in the opaque view at any distance (docs/specs/glb-only-vehicles.md).
@@ -1085,20 +974,15 @@ func puff(at: Vector2, height: float, radius: float, color: Color) -> void:
 ## `shape` is entity_layer's CAR_SHAPES row; `sign` 0 none, 1 a taxi sign off, 2 lit;
 ## `lamps` the LAMPS_* lit now.
 func car(at: Vector2, heading: float, length: float, width: float, color: Color, shape: Array, sign: int, lamps := 0, elevation := 0.0, tilt := Vector2.ZERO, identity = null) -> void:
-	if opaque:
-		var kind := car_model_kind(shape, length)
-		if identity != null and sign == 0:  # Separate salt keeps model variety independent of body-style hash.
-			kind = model_variant(kind, "retro|" + str(identity))
-		place_model_car(kind, at, heading, length, width, color, elevation, lamps, tilt)
-		var detail_key := "d|%s|%.2f|%.2f|%d|%d" % [kind, length, width, sign, lamps]
-		place_body(detail_key, func() -> Dictionary: return cozy_car_details(kind,length,width,sign,lamps) if COZY_CARS.has(kind) else model_car_details(length, width, sign, lamps, 0.5, true,
-			2.26 if kind == "panel_van" else 1.41), at, heading, elevation)
-		for node:MeshInstance3D in _car_nodes[_cars_used-1]:
-			node.basis = Basis(Vector3.UP,heading) * Basis(Vector3.BACK,tilt.x) * Basis(Vector3.RIGHT,tilt.y)
-		return
-	var detail := 0 if at.distance_to(windshield_at if windshield_on else view_centre) > 35.0 else 1
-	var key := "%s|%s|%.2f|%.2f|%d|%d|%d" % [color.to_html(false), shape, length, width, sign, lamps, detail]
-	place_body(key, func() -> Dictionary: return car_arrays(length, width, color, shape, sign, lamps, detail), at, heading, elevation)
+	var kind := car_model_kind(shape, length)
+	if identity != null and sign == 0:  # Separate salt keeps model variety independent of body-style hash.
+		kind = model_variant(kind, "retro|" + str(identity))
+	place_model_car(kind, at, heading, length, width, color, elevation, lamps, tilt)
+	var detail_key := "d|%s|%.2f|%.2f|%d|%d" % [kind, length, width, sign, lamps]
+	place_body(detail_key, func() -> Dictionary: return cozy_car_details(kind,length,width,sign,lamps) if COZY_CARS.has(kind) else model_car_details(length, width, sign, lamps, 0.5, true,
+		2.26 if kind == "panel_van" else 1.41), at, heading, elevation)
+	for node:MeshInstance3D in _car_nodes[_cars_used-1]:
+		node.basis = Basis(Vector3.UP,heading) * Basis(Vector3.BACK,tilt.x) * Basis(Vector3.RIGHT,tilt.y)
 
 
 ## [pitch, roll] in radians of a car `length` x `width` at `at` facing `heading` (layer heading: +x forward,
@@ -1422,25 +1306,18 @@ func place_body(key: String, build: Callable, at: Vector2, heading: float, eleva
 		if _car_meshes.size() > 1024:  # ponytail: drop the whole cache, an LRU if colours ever vary per frame
 			_car_meshes.clear()
 		var arrays: Dictionary = build.call()
-		_car_meshes[key] = [_mesh(arrays["verts"], arrays["colors"], arrays["roof_mask"], PackedVector2Array(), PackedFloat32Array(), arrays["part"], organic),
-			_mesh(arrays["shadow"], PackedColorArray())]
+		_car_meshes[key] = [_mesh(arrays["verts"], arrays["colors"], arrays["roof_mask"], PackedVector2Array(), PackedFloat32Array(), arrays["part"], organic)]
 	if _cars_used == _car_nodes.size():
 		var body := _instance(_car_meshes[key][0], _shared.get("car", _shared["material"]), LAYER_BUILDINGS)
-		var caster := _instance(_car_meshes[key][1], _shared["caster"], LAYER_SHADOW_GROUND)
-		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		if opaque:  # step 4: the body itself casts; the shadows-only copy is the composite path's
-			body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		_cars_root.add_child(body)
-		_cars_root.add_child(caster)
-		_car_nodes.append([body, caster])
-	var place := Transform3D(Basis(Vector3.UP, heading) * Basis(Vector3.BACK, tilt.x) * Basis(Vector3.RIGHT, tilt.y) * Basis(Vector3.RIGHT, roll), to_3d(at, (ROAD_M + 0.016 if opaque else 0.0) + elevation))  # on the road surface (step 3), not in it  # local +x forward, +z right (entity_layer _forward/_right)
-	for i in 2:
-		var node: MeshInstance3D = _car_nodes[_cars_used][i]
-		node.mesh = _car_meshes[key][i]
-		if i == 0:
-			node.material_override = _shared.get("organic" if organic else "car", _shared.get("car", _shared["material"]))
-		node.transform = place
-		node.visible = i == 0 or not opaque
+		_car_nodes.append([body])
+	var place := Transform3D(Basis(Vector3.UP, heading) * Basis(Vector3.BACK, tilt.x) * Basis(Vector3.RIGHT, tilt.y) * Basis(Vector3.RIGHT, roll), to_3d(at, ROAD_M + 0.016 + elevation))
+	var node: MeshInstance3D = _car_nodes[_cars_used][0]
+	node.mesh = _car_meshes[key][0]
+	node.material_override = _shared.get("organic" if organic else "car", _shared.get("car", _shared["material"]))
+	node.transform = place
+	node.visible = true
 	_cars_used += 1
 
 
@@ -1499,13 +1376,13 @@ func vehicle(kind: String, at: Vector2, heading: float, length: float, width: fl
 		extra = extra.duplicate()
 		extra.erase("id")
 		extra.erase("phase")
-	if opaque and kind == "train":
+	if kind == "train":
 		var profile: String = extra.get("profile", "standard")
 		var model_kind := "train_locomotive" if profile == "locomotive" else "train_coach"
 		place_model_car(model_kind, at, heading, length, width, RS.TRAIN_PROFILES.get(profile, RS.TRAIN_PROFILES["standard"])[0], elevation, 0, tilt)
 		return
 	var model_kind := vehicle_model_kind(kind, id)
-	if opaque and has_model(kind):
+	if has_model(kind):
 		place_model_car(model_kind, at, heading, length, width, color, elevation, lamps, tilt)
 		var detail_key := "vd|%s|%.2f|%.2f|%d|%s" % [model_kind, length, width, lamps, str(extra)]
 		place_body(detail_key, model_vehicle_details.bind(kind, length, width, color, lamps, extra, model_kind), at, heading, elevation, 0.0, false, tilt)
@@ -2162,7 +2039,7 @@ static func car_arrays(length: float, width: float, color: Color, shape: Array, 
 			var j := (i + 1) % 4
 			var facing: Vector3 = (low[i] + low[j] + high[i] + high[j]) / 4.0 - middle
 			out["part_now"] = GLASS_PART
-			_quad(out, low[i], low[j], high[j], high[i], CAR_GLASS.lightened(0.1 if i % 2 and not opaque else 0.0), facing, key)
+			_quad(out, low[i], low[j], high[j], high[i], CAR_GLASS, facing, key)
 		out["part_now"] = METAL_PAINT
 		for i in 4:
 			var j := (i + 1) % 4
@@ -2501,7 +2378,49 @@ static func build(buildings: Array, styles: Array, origin: Vector2, sites: Array
 	out["normals"] = normals
 	out["lit_colors"] = lit_colors(out["lit"])
 	out["stats"]["triangles"] = (out["verts"].size() + out["lit"].size() + out["glass"].size() + out["ground"].size() + out["road"].size()) / 3
+	out["level_roads"] = _level_roads(ground.get("level_roads", []), grid)
+	for part: Dictionary in out["level_roads"].values():
+		out["stats"]["triangles"] += part["ground"].size() / 3
 	return out
+
+
+## Server-supplied covered roads, separated by map level. Geometry preparation
+## stays on the chunk worker; meshes use the same bounded upload steps as roads.
+static func _level_roads(rows: Array, grid: Dictionary) -> Dictionary:
+	var levels := {}
+	for row: Array in rows:
+		var points: PackedVector2Array = row[1]
+		var half := maxf(0.3, float(row[2]))
+		var sampled := PackedVector2Array()
+		for i in points.size() - 1:
+			var length := points[i].distance_to(points[i + 1])
+			var count := maxi(1, ceili(length / DECK_STEP_M))
+			for step in count:
+				sampled.append(points[i].lerp(points[i + 1], float(step) / count))
+		if not points.is_empty():
+			sampled.append(points[-1])
+		var seen := {}
+		for value in row[0]:
+			var level := int(value)
+			if seen.has(level):
+				continue
+			seen[level] = true
+			if not levels.has(level):
+				levels[level] = {"road": PackedVector3Array(), "road_colors": PackedColorArray(),
+					"road_uv": PackedVector2Array(), "road_uv2": PackedVector2Array()}
+			var part: Dictionary = levels[level]
+			_road_strip(part, sampled, half, level * DECK_M + ROAD_M, row[3])
+	for part: Dictionary in levels.values():
+		part["ground"] = part["road"]
+		part["ground_colors"] = part["road_colors"]
+		for key in ["road", "road_colors", "road_uv", "road_uv2"]:
+			part.erase(key)
+		for i in part["ground"].size():
+			var vertex: Vector3 = part["ground"][i]
+			vertex.y += ground_height(grid, Vector2(vertex.x, vertex.z))
+			part["ground"][i] = vertex
+		part["normals"] = flat_normals(part["ground"])
+	return levels
 
 
 ## The chunk's mesh instances (main thread): the buildings and their lit
@@ -2517,6 +2436,15 @@ static func meshes(arrays: Dictionary) -> Array:
 ## returns its instances, so the main thread can spread a chunk over frames.
 static func mesh_steps(arrays: Dictionary) -> Array:
 	var steps: Array = []
+	for level in arrays.get("level_roads", {}):
+		var part: Dictionary = arrays["level_roads"][level]
+		for r: Vector2i in _pieces(part["ground"].size()):
+			steps.append(func():
+				var node := _instance(_mesh(_cut(part["ground"], r), _cut(part["ground_colors"], r), PackedVector2Array(),
+					PackedVector2Array(), PackedFloat32Array(), PackedVector2Array(), false, _cut(part["normals"], r)), _shared["level_road"], LAYER_BUILDINGS)
+				node.set_meta("map_level", int(level))
+				node.visible = int(level) == 0
+				return [node])
 	for part: Dictionary in arrays.get("prop_surfaces", {}).values():
 		for r: Vector2i in _pieces(part.verts.size()):
 			steps.append(func():
@@ -2557,18 +2485,8 @@ static func mesh_steps(arrays: Dictionary) -> Array:
 		steps.append(func():
 			var drawn := _instance(_mesh(_cut(arrays["verts"], r), _cut(arrays["colors"], r), _cut(arrays["roof_mask"], r), _cut(arrays.get("wall_uv", PackedVector2Array()), r),
 				_cut(arrays.get("window", PackedFloat32Array()), r, 4), PackedVector2Array(), false, _cut(_n(arrays, "verts"), r)), _shared["material"], LAYER_BUILDINGS)
-			if opaque:  # step 4: the buildings themselves cast and receive the sun's shadow; no shadows-only copies
-				drawn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			drawn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			return [drawn])
-	# rrt-018-shadows: each building as a plain prism (walls and a flat roof,
-	# no windows or doors: a fifth of the triangles), not drawn, only casting
-	# the sun's shadow in the shadow view (its layer)
-	if not opaque:
-		for r in _pieces(arrays["shadow"].size()):
-			steps.append(func():
-				var caster := _instance(_mesh(_cut(arrays["shadow"], r), PackedColorArray(), PackedVector2Array(), PackedVector2Array(), PackedFloat32Array(), PackedVector2Array(), false, _cut(_n(arrays, "shadow"), r)), _shared["caster"], LAYER_SHADOW_GROUND)
-				caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-				return [caster])
 	for r in _pieces(arrays["lit"].size()):
 		steps.append(func():
 			var colors: PackedColorArray = arrays["lit_colors"] if arrays.has("lit_colors") else lit_colors(arrays["lit"])
@@ -2620,9 +2538,17 @@ static func lit_colors(lit: PackedVector3Array) -> PackedColorArray:
 	return colors
 
 
-static var _shared := {"material": _make_material(), "lit": _make_material(true), "arena": _make_material(true),
+static var _shared := {"material": _make_material(), "lit": _make_material(true), "arena": _make_material(true), "level_road": _make_level_road_material(),
 	"caster": _caster_material(),  # the shadows-only prisms: any opaque material casts (the unshaded shader didn't)
-	"glass": _glass_material(), "ground": _make_material(true)}
+	"glass": _glass_material(), "ground": _surface_shader(preload("res://ground.gdshader")),
+	"road": _surface_shader(preload("res://road.gdshader")), "car": _surface_shader(preload("res://car.gdshader")),
+	"organic": _surface_shader(preload("res://character.gdshader"))}
+
+
+static func _surface_shader(shader: Shader) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	return material
 
 
 ## Greenhouse glass: alpha-blended vertex colours, both faces (the far
@@ -2903,30 +2829,9 @@ static func _frustum(out: Dictionary, centre: Vector2, r_bottom: float, r_top: f
 				_tri(out, to_3d(centre, top), to_3d(centre + u * r_top, top), to_3d(centre + v * r_top, top), color, Vector3.UP, key)
 
 
-## rtx-scene-readiness step 2: --outdoor-3d's materials respond to light.
-## Before any mesh is built: shaded copies of the building shader (lit windows
-## as emission) and of the ground, the car shader, and no baked shading.
-static func use_shaded() -> void:
-	opaque = true
-	var shader := Shader.new()
-	# Vertex colours are sRGB: Forward+ lights in linear space (Compatibility's unshaded view never converted them)
-	shader.code = preload("res://building_snow.gdshader").code.replace("render_mode unshaded, cull_back;", "render_mode cull_back;") \
-		.replace("mix(COLOR.rgb,", "mix(pow(COLOR.rgb, vec3(2.2)),")
-	_shared["material"].shader = shader
-	_shared["material"].set_shader_parameter("ambient", Color.WHITE)  # the Environment's ambient light instead
-	_shared["ground"] = ShaderMaterial.new()
-	_shared["ground"].shader = preload("res://ground.gdshader")
-	_shared["road"] = ShaderMaterial.new()
-	_shared["road"].shader = preload("res://road.gdshader")
-	_shared["car"] = ShaderMaterial.new()
-	_shared["car"].shader = preload("res://car.gdshader")
-	_shared["organic"] = ShaderMaterial.new()
-	_shared["organic"].shader = preload("res://character.gdshader")
-
-
 ## A face's baked directional shading: none where real lights shade it.
-static func baked(shade: float) -> float:
-	return 1.0 if opaque else shade
+static func baked(_shade: float) -> float:
+	return 1.0
 
 
 ## rtx-scene-readiness step 1: a chunk's ground plane and its roads as flat
@@ -4589,7 +4494,7 @@ static func _roof_details(out: Dictionary, footprint: PackedVector2Array, height
 				continue  # the inset ring's corners in another order (a concave footprint): no parapet there
 			var normal := Vector2(-(b - a).y, (b - a).x).normalized() * outward
 			_quad(out, to_3d(a, height), to_3d(b, height), to_3d(b, top), to_3d(a, top), wall_color, to_3d(normal))  # outside
-			_quad(out, to_3d(ia, height), to_3d(ib, height), to_3d(ib, top), to_3d(ia, top), wall_color if opaque else wall_color.darkened(0.25), to_3d(-normal))  # inside
+			_quad(out, to_3d(ia, height), to_3d(ib, height), to_3d(ib, top), to_3d(ia, top), wall_color, to_3d(-normal))  # inside
 			_quad(out, to_3d(a, top), to_3d(b, top), to_3d(ib, top), to_3d(ia, top), rim, Vector3.UP)  # its top
 		_shadow_ring(out["shadow"], footprint, height, top)
 	# Machine rooms (lift, stairs) along the roof's longest edge, a few vents.
@@ -4781,7 +4686,7 @@ static func _gabled(out: Dictionary, footprint: PackedVector2Array, height: floa
 	var far := 10000.0
 	for side: float in [1.0, -1.0]:
 		var half := PackedVector2Array([centre - axis * far, centre + axis * far, centre + axis * far + normal * side * far, centre - axis * far + normal * side * far])
-		var shade := color if opaque else color.lightened(14.0 / 255.0) if side > 0.0 else color.darkened(12.0 / 255.0)
+		var shade := color
 		for facet in Geometry2D.intersect_polygons(footprint, half):
 			var heights := PackedFloat32Array()
 			for p in facet:

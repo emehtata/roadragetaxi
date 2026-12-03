@@ -25,7 +25,6 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	B3.use_shaded()
 	renderer = B3.new()
 	renderer._cars_root = Node3D.new()
 	root.add_child(renderer._cars_root)
@@ -139,9 +138,7 @@ func test_far_bodies_stay_level() -> void:
 
 
 func _map_with_dem(slope: float, water := false) -> Map:
-	var flags := [Chunk.buildings_3d, Chunk.outdoor_3d, Chunk.build_async]
-	Chunk.buildings_3d = true
-	Chunk.outdoor_3d = true
+	var was_async := Chunk.build_async
 	Chunk.build_async = false
 	var map := Map.new()
 	root.add_child(map)
@@ -150,9 +147,7 @@ func _map_with_dem(slope: float, water := false) -> Map:
 		for c in 8:
 			heights.append(c * 20.0 * slope)
 	map.add_chunk({"chunk_id": "0_0", "bounds": [0, 0, 100, 100], "ground_heights": {"origin": [0, 0], "step": 20.0, "cols": 8, "heights": heights}})
-	Chunk.buildings_3d = flags[0]
-	Chunk.outdoor_3d = flags[1]
-	Chunk.build_async = flags[2]
+	Chunk.build_async = was_async
 	return map
 
 

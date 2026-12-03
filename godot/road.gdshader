@@ -1,7 +1,7 @@
 // rtx-scene-readiness step 3 (--outdoor-3d): roads, markings, water and
 // puddles as lit surfaces (buildings_3d._ground).
 // UV.x: 0 road, 1 open water (always glossy), 2 a puddle, 3 shore foam (UV2.x its distance from the shore 0..1).
-// UV.y: the road's surface pattern family (surface.gdshader's, 0 none).
+// UV.y: the road's surface pattern family (map_style.SURFACE_TEXTURES, 0 none).
 // UV2.x: a puddle's distance from its centre (1 at the rim); UV2.y: 1 on a
 // drivable road (it takes the road snow). COLOR.a: a puddle's reveal wetness.
 shader_type spatial;
@@ -29,7 +29,7 @@ float grain_hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-// surface.gdshader's pattern families (map_style.SURFACE_TEXTURES): a shade
+// Surface pattern families (map_style.SURFACE_TEXTURES): a shade
 // to multiply the colour by (1 + shade), faded out where a metre is under
 // 12 pixels, as the 2D map does.
 float pattern(int family, vec2 metres, float pixels_per_m) {

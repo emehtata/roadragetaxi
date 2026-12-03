@@ -158,7 +158,6 @@ func run() -> void:
 	assert(args.size() == 2,"usage: fixture.json output-directory")
 	var fixture = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	assert(fixture is Dictionary)
-	B3.use_shaded()
 	viewport = SubViewport.new(); viewport.size = Vector2i(400,340)
 	viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS

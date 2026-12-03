@@ -20,7 +20,6 @@ func check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
-	B3.use_shaded()
 	var layer = B3.new()
 	root.add_child(layer)
 	await process_frame

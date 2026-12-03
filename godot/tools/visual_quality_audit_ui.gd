@@ -111,7 +111,7 @@ func labels_and_route() -> void:
 	for mode in [1,2]:
 		labels.mode=mode;labels.update_view(preload('res://world_camera.gd').affine(Transform2D(0,Vector2(400,300))),1,false)
 		await shot('A-272','labels_mode_'+str(mode),labels)
-	labels.free();chunk._wet.free();chunk._puddles.free();chunk.free();world.free()
+	labels.free();chunk.free();world.free()
 	viewport=SubViewport.new();viewport.size=Vector2i(800,600);viewport.own_world_3d=true;viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS;root.add_child(viewport)
 	camera=Camera3D.new();viewport.add_child(camera);camera.current=true;camera.position=Vector3(15,20,15);camera.look_at(Vector3.ZERO)
 	camera.environment=Environment.new();camera.environment.background_mode=Environment.BG_COLOR;camera.environment.background_color=Color('303b46')

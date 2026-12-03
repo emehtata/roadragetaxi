@@ -1639,7 +1639,6 @@
       "no_view_flag": true,
       "requires": {
         "buildings_in_view": 0,
-        "outdoor_3d": true,
         "car_models_in_view": 1
       },
       "measure_s": 3
@@ -3479,6 +3478,23 @@
       "box_km": 6.0
     },
     {
+      "id": "tunnel_oulu_level_minus2_top",
+      "description": "Authoritative Oulu level -2 road, taxi and headlights in the shared 3D top view",
+      "why": "Cached Oulu level_ways contains OSM way 905090028, map_level -2, segment (427954.78,7210532.79) to (428000.72,7210605.76). Midpoint and heading follow that real road. The developer-only server fixture validates road membership before setting authoritative map_level; the client does not inject player state.",
+      "city": "Oulu",
+      "pose": [427977.75, 7210569.28, 1.0089],
+      "start_time": "2026-06-20T14:30",
+      "weather": "clear",
+      "cloud": 0.1,
+      "zoom": 3.0,
+      "view": "3d",
+      "camera": "top",
+      "server_args": ["--no-auto-fetch", "--test-map-level=-2"],
+      "requires": {"buildings_in_view": 0, "map_level": -2, "car_models_in_view": 1, "player_model_at_level": true},
+      "measure_s": 3,
+      "box_km": 2.0
+    },
+    {
       "id": "audit_wet_bridge_layers",
       "description": "Rain-wet Joutsensilta bridge deck over the railway and mapped buildings",
       "why": "docs/specs/third-person-camera.md: the camera stays above the deck; pose from the loaded Oulu map (drivable bridge ways, layer 1). Same sourced layer-1 bridge in rain checks wet deck/rail/building depth context.",
@@ -4460,8 +4476,7 @@
       ],
       "zoom": 1.6,
       "requires": {
-        "buildings_in_view": 1,
-        "outdoor_3d": true
+        "buildings_in_view": 1
       },
       "measure_s": 1,
       "view": "3d",
@@ -4568,7 +4583,6 @@
       "zoom": 3.0,
       "view": "3d",
       "requires": {
-        "outdoor_3d": true,
         "buildings_in_view": 1
       },
       "seed": 1,
@@ -7302,7 +7316,6 @@
       "zoom": 3.0,
       "view": "3d",
       "requires": {
-        "outdoor_3d": true,
         "buildings_in_view": 1
       },
       "seed": 1,
@@ -7329,7 +7342,6 @@
         -3.004
       ],
       "requires": {
-        "outdoor_3d": true
       },
       "zoom": 3.0,
       "start_time": "2026-01-15T12:00",
@@ -7379,7 +7391,6 @@
       "zoom": 8.0,
       "view": "3d",
       "requires": {
-        "outdoor_3d": true
       },
       "seed": 1,
       "measure_s": 3,
@@ -7423,7 +7434,6 @@
       "zoom": 3.0,
       "view": "3d",
       "requires": {
-        "outdoor_3d": true,
         "buildings_in_view": 1,
         "scenery_in_view": {
           "trees": 3
@@ -9052,7 +9062,7 @@
     {"requires": {"world_fx": ["decorations"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 6.0, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_halloween_decorations_top_night", "description": "Halloween night: a yard jack-o'-lantern and candle lantern seen close from above (camera on the first real yard)", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: holiday decorations and ghosts are 3D geometry, not canvas; the real Oulu houses of Kiikelinranta (the vqa_indoor_hint pose)", "city": "Oulu", "pose": [427396.2, 7210748.7, 0.969], "start_time": "2026-10-30T21:30", "sun_altitude_deg": [-90, -6], "camera": "top", "camera_at": [427359.1, 7210775.2]},
     {"requires": {"world_fx": ["ghosts"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 0.1, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_halloween_ghosts_top_night", "description": "Halloween night: a hovering ghost (camera follows the first ghost) in the 3D world, top-down camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: holiday decorations and ghosts are 3D geometry, not canvas; the real Oulu houses of Kiikelinranta (the vqa_indoor_hint pose)", "city": "Oulu", "pose": [427396.2, 7210748.7, 0.969], "start_time": "2026-10-30T21:30", "sun_altitude_deg": [-90, -6], "camera": "top", "camera_ghost": true},
     {"requires": {"world_fx": ["christmas"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 1.2, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_christmas_lights_top_dusk", "description": "Advent dusk: house light strings along the eaves, top-down camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: Christmas lights are 3D bulbs at eave height; the real Oulu houses of Kiikelinranta", "city": "Oulu", "pose": [427396.2, 7210748.7, 0.969], "start_time": "2025-12-20T14:30", "sun_altitude_deg": [-90, 10], "camera": "top", "camera_at": [427358.4, 7210769.5]},
-    {"requires": {"world_fx": ["fireworks"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 0.15, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_new_year_fireworks_top_night", "description": "New Year's Eve 23:30: rockets and bursts above the town, top-down camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: fireworks are 3D rays with height seen from above", "city": "Oulu", "pose": [427897.3, 7210634.9, 2.555], "start_time": "2025-12-31T23:30", "sun_altitude_deg": [-90, -6], "camera": "top"},
+    {"requires": {"world_fx": ["fireworks"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 0.3, "server_args": ["--no-auto-fetch"], "measure_s": 8, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_new_year_fireworks_top_night", "description": "New Year's Eve 23:30: rockets and bursts above the town, top-down camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: fireworks are 3D rays with height seen from above", "city": "Oulu", "pose": [427897.3, 7210634.9, 2.555], "start_time": "2025-12-31T23:30", "sun_altitude_deg": [-90, -6], "camera": "top"},
     {"requires": {"world_fx": ["bonfires"]}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 1.0, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "holiday_midsummer_bonfire_top_night", "description": "Midsummer Eve 22:30 at the Hietasaari shore: the bonfire's glow and flames, top-down camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: bonfires and flagpoles with flags are 3D; Hietasaarentie, Oulu (real map data)", "city": "Oulu", "pose": [425802.9, 7210879.2, -2.191], "start_time": "2026-06-19T22:30", "sun_altitude_deg": [-12, 10], "camera": "top", "camera_at": [425770.4, 7210892.7]},
     {"requires": {"buildings_in_view": 3, "labels_drawn": true}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 3.0, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "labels_chase_oulu_day", "description": "Street and place labels projected by the chase camera", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: labels are Camera3D-projected markers (L = everything) in the chase view, the third_oulu_route pose", "city": "Oulu", "pose": [427752.6020218936, 7210620.188026317, -1.9872317961141932], "start_time": "2026-06-20T14:30", "sun_altitude_deg": [30, 90], "camera": "third", "godot_args": ["--labels", "2"]},
     {"requires": {"buildings_in_view": 1, "door_marks": true}, "weather": "clear", "cloud": 0.1, "wetness": [0, 0.05], "zoom": 3.0, "server_args": ["--no-auto-fetch"], "measure_s": 2, "isolated_settings": true, "resolution": [1280, 720], "id": "door_marks_walk_chase_oulu_day", "description": "On foot, third-person walker chase: house door ring, arrow and E key cap over the house wall", "why": "docs/specs/remove-legacy-world-renderers.md Phase 4: door marks are Camera3D-projected markers, no longer hidden in the eye view; the Oulu house beside Kiikelinranta", "city": "Oulu", "pose": [427396.2, 7210748.7, 0.969], "start_time": "2026-06-20T15:00", "sun_altitude_deg": [30, 90], "camera": "third", "walk": {"s": 2, "forward": 0.0, "yaw": 1.92}},

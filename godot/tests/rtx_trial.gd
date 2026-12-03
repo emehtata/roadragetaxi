@@ -9,7 +9,6 @@ func _initialize() -> void:
 	assert(Trial.quality(PackedStringArray(["--rtx-quality", "quality"])) == "quality")
 	assert(Trial.probe("unsupported").error != "")
 	var b3 := preload("res://buildings_3d.gd")
-	b3.use_shaded()
 	var layer := b3.new()
 	var road := b3.road_material_copy()
 	layer.set_surface_scale(24.0)

@@ -35,7 +35,6 @@ func _box(x: float, y: float, w: float, h: float) -> Array:
 
 func _initialize() -> void:
 	MapChunk.build_async = false
-	MapChunk.buildings_3d = true
 	var args := OS.get_cmdline_user_args()
 	var prefix: String = args[0] if not args.is_empty() else "user://shadows"
 	RenderingServer.set_default_clear_color(Color8(120, 128, 110))

@@ -70,8 +70,8 @@ func test_round_ride_axis_stable() -> void:
 	check(absf(angle_difference(B3.ride_angle("ferris_wheel",loop,Vector2(50,50)),B3.ride_angle("ferris_wheel",changed,Vector2(50,50))))<0.001,"equal footprint endpoints keep deterministic axis across chunk rounding")
 
 func test_rides_mixed_chunk_lifecycle() -> void:
-	var flags:=[Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map:=Map.new();root.add_child(map)
 	var points:=[]
 	for p:Vector2 in loop_at(Vector2(50,50)):points.append([p.x,p.y])
@@ -89,7 +89,7 @@ func test_rides_mixed_chunk_lifecycle() -> void:
 		check(count==(2*18532+39652+21956+10940)*3 and materials.size()==11,"mixed/repeated rows retain every model and distinct material")
 		if action=="add":first=geometry
 		else:check(first==geometry,"replace/reload preserves exact batched geometry")
-	map.free();Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	map.free();Chunk.build_async=was_async
 
 func test_rides_source_and_controls() -> void:
 	for kind:String in TRIANGLES:

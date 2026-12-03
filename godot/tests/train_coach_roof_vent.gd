@@ -14,7 +14,6 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
-	B3.opaque = true
 	test_vent_attaches_to_roof()
 	test_coach_geometry_preserved()
 	print("train coach vent: %d checks, %d failed" % [checks, failures])

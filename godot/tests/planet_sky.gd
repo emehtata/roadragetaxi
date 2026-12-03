@@ -80,8 +80,6 @@ func rules() -> void:
 
 func test_shared_resource_lifecycle() -> void:
 	var B3 = load("res://buildings_3d.gd")
-	var old_opaque: bool = B3.opaque
-	B3.opaque = true
 	var objects_before := 0
 	for round in 3:  # scene reloads
 		var layer = B3.new()
@@ -111,7 +109,6 @@ func test_shared_resource_lifecycle() -> void:
 		await process_frame
 		if round == 0: objects_before = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 		else: check(int(Performance.get_monitor(Performance.OBJECT_COUNT)) <= objects_before + 20, "reloading the scene does not grow the object count")
-	B3.opaque = old_opaque
 
 
 func make_view(size: Vector2i, fov: float) -> void:

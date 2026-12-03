@@ -60,8 +60,8 @@ func test_carousel_placement_and_lifecycle() -> void:
 	for loop in [PackedVector2Array([Vector2.ZERO,Vector2.ONE]),PackedVector2Array([Vector2.ZERO,Vector2.ZERO,Vector2.ZERO,Vector2.ZERO])]:
 		var empty:={"deck":PackedVector3Array(),"deck_colors":PackedColorArray()};B3.attractions(empty,[["carousel",loop]])
 		check(empty.get("prop_surfaces",{}).is_empty(),"degenerate loop skipped")
-	var flags := [Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map := Map.new(); root.add_child(map)
 	var points:=[]
 	for p:Vector2 in loop_at(Vector2(50,50)):points.append([p.x,p.y])
@@ -87,7 +87,7 @@ func test_carousel_placement_and_lifecycle() -> void:
 		if action=="add":first=faces
 		else:check(first==faces,"replacement/reload neither duplicates nor loses triangles")
 	map.free()
-	Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	Chunk.build_async=was_async
 
 func test_carousel_source_and_credits() -> void:
 	check(ResourceLoader.exists("res://assets/props/carousel.glb"), "Fairground Carousel asset is shipped")

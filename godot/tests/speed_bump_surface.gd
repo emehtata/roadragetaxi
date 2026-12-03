@@ -124,9 +124,7 @@ func test_short_bump_jolts() -> void:
 
 ## Criterion 5: deck_height reads the bumps of the chunk containing the point only.
 func test_only_the_chunk_under_the_car() -> void:
-	var flags := [Chunk.buildings_3d, Chunk.outdoor_3d, Chunk.build_async]
-	Chunk.buildings_3d = true
-	Chunk.outdoor_3d = true
+	var was_async := Chunk.build_async
 	Chunk.build_async = false
 	var map := Map.new()
 	root.add_child(map)
@@ -144,6 +142,4 @@ func test_only_the_chunk_under_the_car() -> void:
 	check(absf(map.deck_height(Vector2(150, -50), 1) - map.deck_height(Vector2(150, -50), 1)) == 0.0 and map.deck_height(Vector2(150, -50), -1) < 0.0,
 		"bridge and tunnel heights have no bumps")
 	map.free()
-	Chunk.buildings_3d = flags[0]
-	Chunk.outdoor_3d = flags[1]
-	Chunk.build_async = flags[2]
+	Chunk.build_async = was_async

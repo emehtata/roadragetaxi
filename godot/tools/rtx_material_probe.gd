@@ -27,7 +27,6 @@ func box(at: Vector3, size: Vector3, color: Color, roughness := 0.5) -> void:
 
 func run() -> void:
 	root.size = Vector2i(1280, 720)
-	B3.use_shaded()
 	var camera := Camera3D.new()
 	camera.position = Vector3(12, 10, 15)
 	root.add_child(camera)

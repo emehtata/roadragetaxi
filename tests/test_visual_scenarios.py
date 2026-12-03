@@ -44,6 +44,18 @@ def _registry():
     return tool.scenarios()  # with `extends` resolved
 
 
+def test_tunnel_scenarios_require_authoritative_level_and_real_road():
+    scenarios = _registry()
+    for camera in ["top"]:
+        scenario = scenarios[f"tunnel_oulu_level_minus2_{camera}"]
+        assert scenario["camera"] == camera
+        assert scenario["pose"][:2] == pytest.approx([427977.75, 7210569.28])
+        assert scenario["requires"]["map_level"] == -2
+        assert scenario["requires"]["player_model_at_level"] is True
+        assert "--test-map-level=-2" in scenario["server_args"]
+        assert "905090028" in scenario["why"]
+
+
 def test_binocular_scenarios_use_real_controls_and_explicit_renderer():
     scenarios = _registry()
     moon = scenarios['oulu_gibbous_moon']

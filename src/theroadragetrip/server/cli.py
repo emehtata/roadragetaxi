@@ -8,6 +8,28 @@ from ..game_args import parse_args
 DEFAULT_PORT = 8765
 
 
+def apply_test_map_level(args, car, ways, transitions=None):
+    """Set a developer capture's initial level only on a real road there."""
+    level = getattr(args, "test_map_level", None)
+    if level is None:
+        return
+    if not getattr(args, "test_pose", None):
+        raise ValueError("--test-map-level requires --test-pose")
+    from ..geo import dist_point_to_segment
+    from ..map_level import explicit_levels, on_map_level
+
+    for way in ways:
+        if not (on_map_level(way, level) or level in explicit_levels(way)):
+            continue
+        for a, b in zip(way.points_m, way.points_m[1:]):
+            if dist_point_to_segment(car.x, car.y, *a, *b) <= way.half_width_m:
+                car.map_level = level
+                if transitions is not None:
+                    transitions.enabled = True  # existing development mode; production stays disabled
+                return
+    raise ValueError(f"--test-map-level={level}: --test-pose must lie on a mapped road on that level")
+
+
 def parse_server_args():
     """Reuses game_args.parse_args for every world-selection flag (bbox,
     preset, use-sample, no-cache, ...), adding the
@@ -44,6 +66,7 @@ def parse_server_args():
     # Developer visual tests (tools/visual_test.py): fixed, repeatable start conditions. Never in normal play.
     parser.add_argument("--test-pose", default=None, metavar="X,Y,HEADING",
                         help="visual tests: start in the taxi, engine on, at EPSG:3067 metres, heading in radians")
+    parser.add_argument("--test-map-level", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--test-hill", default=None, metavar="X,Y,HEIGHT,RADIUS",
                         help="visual tests: a synthetic ground hill (EPSG:3067 m) instead of any DEM; writes no cache")
     parser.add_argument("--test-weather", choices=["clear", "rain", "slush", "snow"], default=None,
@@ -59,5 +82,7 @@ def parse_server_args():
 
     # Any municipality: a map-picker start takes its nearest one's settings.
     args = parse_args(config, city_names=list(city_centers) + [n for n in load_city_catalog() if n not in city_centers], parser=parser)
+    if args.test_map_level is not None and not args.test_pose:
+        parser.error("--test-map-level requires --test-pose on a mapped road on that level")
     args.no_menu = True  # a server can never show an interactive menu
     return args, config

@@ -8,7 +8,7 @@ func _initialize()->void:call_deferred("run")
 func check(ok:bool,message:String)->void:
 	if not ok:failures+=1;printerr("FAIL: ",message)
 func test_identity_states_and_reuse()->void:
-	B3.use_shaded();var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
+	var renderer:=B3.new();renderer._cars_root=Node3D.new();root.add_child(renderer._cars_root)
 	for family:String in FAMILIES:
 		if not B3.MODEL_VARIANTS.has(family):continue
 		var width:float=2.0 if family=="panel_van" else 1.8

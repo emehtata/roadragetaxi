@@ -132,7 +132,7 @@ directly, without the multiplied overlay. Evidence:
 
 - Build chunked 3D surfaces from existing ground, road, pavement, parking and
   landuse polygons. Add visible curb and island height where it matters.
-- Port [surface.gdshader](../godot/surface.gdshader) patterns into shaded
+- Port the former canvas surface patterns into shaded
   materials. Keep markings as material masks, textures or shallow surface
   geometry with controlled depth offsets; detailed geometry per stripe is
   unnecessary. Verify the chosen representation works in the fork.
@@ -194,10 +194,10 @@ cover, and the ploughed cells remain a 2D-only refinement.
 and pavement, and daytime and nighttime remain readable without double
 shadows or duplicate brightening. Verify the raster baseline first.
 
-Relevant code: [night_layer.gd](../godot/night_layer.gd),
-[main.gd](../godot/main.gd), `_draw_light_pools` in
-[map_chunk.gd](../godot/map_chunk.gd), and the shadow viewport in
-[buildings_3d.gd](../godot/buildings_3d.gd).
+Relevant code: `set_headlights`, `set_area_lights` and the shared-world sun in
+[buildings_3d.gd](../godot/buildings_3d.gd), authoritative light sources in
+[entity_layer.gd](../godot/entity_layer.gd), and their orchestration in
+[main.gd](../godot/main.gd). Canvas beams and the shadow viewport are removed.
 
 **Status (1 November 2026, verified):** with `--outdoor-3d`, the scene has its
 own lights from fixed, reused pools filled nearest-first:
@@ -257,7 +257,7 @@ not disappear from the shared lighting scene. Check both travel directions
 and transitions between levels.
 
 Relevant code: [chunk_detail.gd](../godot/chunk_detail.gd),
-[map_chunk.gd](../godot/map_chunk.gd), [forest.gdshader](../godot/forest.gdshader),
+[map_chunk.gd](../godot/map_chunk.gd), [buildings_3d.gd](../godot/buildings_3d.gd),
 and `_vehicle_body` in [entity_layer.gd](../godot/entity_layer.gd).
 
 **Status (1 November 2026, verified):** with `--outdoor-3d`, bridge decks

@@ -17,10 +17,8 @@ func run() -> void:
 	if not b.has_method("street_light_mesh"):
 		check(false, "street lamps use kit source"); b.route_3d.free();b.free()
 	else:
-		B3.use_shaded()
-		b._view=SubViewport.new();b._world=b._view;B3.current=b
-		var host:=Node2D.new();host.add_child(b)
-		for i in B3.STREET_POOL:b._street_lights.append(SpotLight3D.new())
+		var host:=Node2D.new();root.add_child(host);host.add_child(b)
+		await process_frame
 		var mesh: ArrayMesh = b.call("street_light_mesh")
 		check(triangles(mesh) == 5280 and mesh.get_surface_count() == 2, "all source pole and LED triangles")
 		for surface in mesh.get_surface_count():
@@ -80,8 +78,7 @@ func run() -> void:
 			var provenance:Dictionary=JSON.parse_string(FileAccess.get_file_as_string(path+kind+".json"))
 			check(FileAccess.get_sha256(path+kind+".glb")==provenance.sha256,"original downloaded source hash")
 		chunk.free()
-		for lamp in b._street_lights:lamp.free()
-		b._view.free();b.route_3d.free();host.free();B3.current=null
+		host.free()
 	for language in ["fi","en","de"]:check(Startup.credits_text(language).contains("Street Light"),"displayed source attribution "+language)
 	print("STREET_LIGHT_GLB failures=",failures)
 	quit(1 if failures else 0)

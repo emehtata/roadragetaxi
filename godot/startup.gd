@@ -94,7 +94,7 @@ func _ready() -> void:
 	_city_locations = _municipalities.filter(func(city): return city.get("menu", true))
 	_cities.assign(_city_locations.map(func(city): return str(city["name"])))
 	print("startup: %d cities from the simulation (%s)" % [_cities.size(), "release" if Paths.exported() else "repo"])
-	print("view: outdoor_3d=%s renderer=%s driver=%s (running %s %s)" % [preload("res://map_chunk.gd").wants_3d(), ProjectSettings.get_setting("rendering/renderer/rendering_method"),
+	print("view: renderer=%s driver=%s (running %s %s)" % [ProjectSettings.get_setting("rendering/renderer/rendering_method"),
 		ProjectSettings.get_setting("rendering/rendering_device/driver.windows"), RenderingServer.get_current_rendering_method(), RenderingServer.get_current_rendering_driver_name()])
 	print("gpu: %s" % RenderingServer.get_video_adapter_name())
 	if DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "forward_plus":

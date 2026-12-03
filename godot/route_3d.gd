@@ -30,7 +30,7 @@ func show_route(source, points: PackedVector2Array, layers: PackedInt32Array, he
 	if not visible:
 		return
 	(material_override as StandardMaterial3D).albedo_color = tint
-	var key := [source, chunks]
+	var key := [source, layers, chunks]
 	if key != _key:  # ponytail: any new chunk rebuilds (a few ms); only chunks under the route if it shows
 		_key = key
 		mesh = build(points, layers, height)

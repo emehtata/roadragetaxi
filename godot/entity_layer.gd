@@ -36,16 +36,8 @@ var _font: Font
 var reflectors_on := false  # the sun below -7.5 degrees (main.gd, from state calendar)
 var lamp_near := func(_at: Vector2, _radius: float) -> bool: return false  # MapLayer.lamp_near
 var light_at := func(_at: Vector2) -> float: return 0.0  # MapLayer.light_at: street light on a point
-var ambient := Color.WHITE  # the world's ambient multiply (main.gd): lit vehicles are pre-brightened against it
-var _tint = null  # while a vehicle is drawn: its light (ambient + street light); its shapes go to _cars
-var _cars: Node2D  # the vehicles, unshaded: each tinted by its own light instead of the world's ambient
-var _route_node: Node2D  # the navigation route, unshaded (_draw_route)
-# People (and pucks) are drawn unshaded, each tinted by the light where they
-# stand (ambient + street lights + floodlights, like the vehicles), so a
-# floodlit rink shows its jerseys; text bubbles and tags go on _overlay,
-# unshaded and untinted, never dimmed by the night. _draw collects both
-# (_people_rows, _overlays); the helpers draw on _canvas with _lit colours.
-var _people: Node2D
+var ambient := Color.WHITE  # shared lighting colour for route visibility
+# World bodies use the shared renderer. Only projected bubbles/tags use canvas.
 var _overlay: Node2D
 var _people_rows: Array = []  # [position, heading, ped, animation time]
 var elves := PackedVector2Array()  # Christmas elves peeking right now (holiday_layer.gd): people in elf costume
@@ -53,29 +45,22 @@ var _tennis_balls: Array = []
 var _beach_balls: Array = []  # interpolated position, height and drawing scale
 var _golf_rows: Array = []  # interpolated ball ground position, height, pin, holed
 var _dog_rows: Array = []  # [owner position, dog position, heading, dog]
-var _puck_frame: Array = []  # [a, b, t] for _pucks
 var _overlays: Array[Callable] = []
-var _marks: Node = null  # the shared world's ground-mark batch for this frame (world_fx_3d.gd); null in the legacy canvas view
+var _marks: Node = null  # the shared world's ground-mark batch for this frame
 var _texts := {}  # key -> Label3D: world text (banners, signs) alive this frame
 var _canvas: CanvasItem = self
-var _lit_tint := Color.WHITE
 var _route_now := PackedVector2Array()
 const ROUTE_NIGHT_VISIBILITY := 0.55  # 0: as dark as the night, 1: as clear as by day
-var _car_shapes: Array = []  # [kind, ...] this frame: ["poly", points, fill, outline, width], ["circle", ...], ["line", ...]
 const STREET_LIGHT_ON_VEHICLES := 0.55  # how strongly a lamp lights a car, like the pool on the road
 var language := "en"
-var _reflectors: Node2D  # made in _ready (an instance never in the tree leaks nothing)
 var first_person := false  # walking in first person (main.gd): the walker's own figure would fill the eye camera
 var underground := false  # the taxi below ground (state player.map_level): only it and the walker are shown
 var covered := func(_at: Vector2, _layer: int) -> bool: return false  # MapLayer.covered (headlights under a bridge)
-var _trains: Node2D  # trains, z 14: above the canopies and rail bridges (z 13), drawn last
 var _trains_drawn := 0
-var _ferries: Node2D  # ferries, z -1 (TRACKS_UNDER_3D_Z with 3D car bodies): under the vehicles on their decks
 var _brawl_punches := {}  # brawl id -> [last action seq seen, when its punch began]
 const BRAWL_JACKETS := [[40, 40, 48], [120, 30, 30]]
 const PLAYER_JACKET := [255, 217, 64]  # the player's own on-foot colour
-var _tracks: Node2D  # tyre tracks, z 10 (before roadworks and signs); z 6 under the 3D cars (TRACKS_UNDER_3D_Z)
-const TRACKS_UNDER_3D_Z := -6  # 12 - 6: under the 3D building view's cars (7), over the roads and puddles (5)
+var _tracks: Node2D  # lifetime/fade owner for depth-tested 3D tyre tracks
 var _trails: Array = []  # [kind, [[position, heading, intensity, front, snowfall when laid], ...], its Node2D]
 const TRACK_SEGMENT := 200  # points per trail segment: a new point redraws only its own segment
 const TRACK_SNOW_COVER_S := 120.0  # seconds of snowfall that cover a tyre track completely
@@ -84,21 +69,8 @@ var _snow_clock := 0.0
 var _snow_drawn := 0.0
 var _track_points := 0
 var _last_track = null  # where the last mark was laid (null: the trail is broken)
-var _last_track_px := 0.0
-# Vehicle lamps: drawn unshaded (the night's ambient multiply leaves them
-# bright) and, as it gets dark, with an additive glow - tail lamps a red
-# halo, brake lamps a bigger, brighter one, the reversing lamp a white wash
-# behind the car (godot-lights-01 style).
+var _track_world_id := 0
 var light_level := 0.0  # Daylight.artificial (main.gd)
-var _lamps: Node2D
-var _glow: Node2D
-var _lamp_polys: Array = []  # [points, colour] this frame
-var _cars_under: Node2D  # vehicles under a bridge: below the decks (z 2+), their shapes and lamps
-var _under_shapes: Array = []
-var _under_lamps: Array = []
-var glow_points := PackedVector2Array()
-var glow_colors := PackedColorArray()
-var glow_triangles := PackedInt32Array()
 const GLOW_STEPS := 10
 const TAIL_GLOW := [Color(0.30, 0.03, 0.02), 0.9]  # added colour at the lamp, reach in metres
 const BRAKE_GLOW := [Color(0.65, 0.05, 0.03), 2.2]
@@ -118,8 +90,7 @@ const CAR_SHAPES := [
 	[0.36, 0.06, -0.46, -0.66, 0.76, ""],  # city car
 ]
 const VAN_SHAPE := [0.78, 0.56, -0.96, -0.96, 0.84, "door"]  # a van: short nose, one long roof
-var _under := false  # the vehicle being drawn is under a bridge: 2D, below the deck (no 3D body) - not with --outdoor-3d
-var _layer := 0  # the vehicle being drawn's map layer: --outdoor-3d rides it at its deck height
+var _layer := 0  # the vehicle's authoritative presentation deck
 var _player_air := [0.0, 0.0, false]  # [air_height, land_bump, airborne] of the player's state, interpolated: the server's hop
 var _player_speed := 0.0
 var air_height := 0.0  # m the player's taxi is above the road this frame (0 on it)
@@ -140,42 +111,9 @@ const TRACK_STYLES := {  # [faint, dark, width m]
 
 func _ready() -> void:
 	_font = ThemeDB.fallback_font
-	_reflectors = Node2D.new()
-	_reflectors.z_index = 10  # above the night tint (20): 12 + 10
-	_reflectors.draw.connect(_draw_reflectors)
-	add_child(_reflectors)
-	_trains = Node2D.new()
-	_trains.z_index = 2
-	_trains.draw.connect(_draw_trains)
-	add_child(_trains)
-	_ferries = Node2D.new()
-	_ferries.z_index = -1
-	_ferries.draw.connect(_draw_ferries)
-	add_child(_ferries)
-	_tracks = Node2D.new()
-	_tracks.z_index = -2
+	_tracks = Node2D.new()  # lifetime/alpha owner; geometry is committed to WorldFx3D
 	add_child(_tracks)
-	_glow = Node2D.new()
-	var add := CanvasItemMaterial.new()
-	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	add.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
-	_glow.material = add
-	_glow.draw.connect(func(): if not glow_triangles.is_empty():
-		RenderingServer.canvas_item_add_triangle_array(_glow.get_canvas_item(), glow_triangles, glow_points, glow_colors))
-	add_child(_glow)
-	_route_node = Node2D.new()
-	_route_node.material = preload("res://emissive.tres")
-	_route_node.draw.connect(_draw_route)
-	add_child(_route_node)  # before the vehicles' node: under them
-	_people = Node2D.new()  # before the vehicles' node: under them
-	_people.material = preload("res://emissive.tres")
-	_people.draw.connect(_draw_people)
-	add_child(_people)
-	_cars = Node2D.new()
-	_cars.material = preload("res://emissive.tres")  # lit by vehicle_light, not the ambient multiply
-	_cars.draw.connect(func(): _paint(_cars, _car_shapes))
-	add_child(_cars)
-	var overlay_layer := CanvasLayer.new()  # screen space: bubbles and tags are placed by the Camera3D projection
+	var overlay_layer := CanvasLayer.new()
 	overlay_layer.layer = 1
 	add_child(overlay_layer)
 	_overlay = Node2D.new()
@@ -186,17 +124,6 @@ func _ready() -> void:
 			overlay.call()
 		_canvas = self)
 	overlay_layer.add_child(_overlay)
-	_cars_under = Node2D.new()
-	_cars_under.z_index = -11  # 12 - 11: ground roads (1), under every bridge deck
-	_cars_under.material = preload("res://emissive.tres")
-	_cars_under.draw.connect(func():
-		_paint(_cars_under, _under_shapes)
-		_paint_lamps(_cars_under, _under_lamps))
-	add_child(_cars_under)
-	_lamps = Node2D.new()
-	_lamps.material = preload("res://emissive.tres")
-	_lamps.draw.connect(func(): _paint_lamps(_lamps, _lamp_polys))
-	add_child(_lamps)
 
 
 ## A point on the ground (+ `up` metres) in the shared world.
@@ -302,6 +229,12 @@ func player_body() -> Dictionary:
 static func taxi_layer(state: Dictionary) -> int:
 	var road: Dictionary = state.get("road", {}) if typeof(state.get("road")) == TYPE_DICTIONARY else {}
 	return int(road.get("layer", 0)) if road.get("bridge", false) or int(road.get("layer", 0)) < 0 else 0
+
+
+## The drawn taxi's effective map elevation; collision consumers use taxi_layer/player_body instead.
+static func taxi_presentation_layer(state: Dictionary) -> int:
+	var level := int(state.get("player", {}).get("map_level", 0))
+	return level if level < 0 else taxi_layer(state)
 
 
 func entity_position(kind: String, id) -> Vector2:
@@ -422,13 +355,9 @@ func update_frame(delta: float) -> void:
 			state["trains"] = state.get("trains", []) + extra_trains
 			state["pedestrians"] = state.get("pedestrians", []) + extra_pedestrians
 			_frame[key] = state
-	queue_redraw()
-	if _reflectors != null and (reflectors_on or _reflectors_drawn):
-		_reflectors.queue_redraw()
-	if _trains != null:
-		_trains.queue_redraw()
-		_ferries.queue_redraw()
-		_lay_track()
+	if reflectors_on or _reflectors_drawn:
+		_draw_reflectors()
+	_lay_track()
 
 
 ## The server says each tick whether the taxi marks the ground (state
@@ -437,12 +366,11 @@ func update_frame(delta: float) -> void:
 ## points (the oldest trails go, down to 3500); the oldest go once a
 ## viewport diagonal away.
 func _lay_track() -> void:
-	_tracks.z_index = TRACKS_UNDER_3D_Z if Buildings3D.current != null else -2  # 3D car bodies: the tracks go under them
-	_ferries.z_index = TRACKS_UNDER_3D_Z if Buildings3D.current != null else -1  # and the ferries, under the cars on their decks
-	if not is_equal_approx(_last_track_px, px_per_m):
-		_last_track_px = px_per_m
-		for trail in _trails:  # line widths are in pixels
-			trail[2].queue_redraw()
+	var world_id: int = Buildings3D.current.get_instance_id() if Buildings3D.current != null else 0
+	if world_id != _track_world_id:
+		_track_world_id = world_id
+		for trail in _trails:  # capped at 4000 points; a replacement world needs the retained geometry
+			_refresh_trail(trail)
 	if _frame.is_empty():
 		return
 	var a: Dictionary = _frame["a"]
@@ -454,7 +382,7 @@ func _lay_track() -> void:
 			_bury_tracks()
 	_snow_clock = now
 	var mark = a.get("tire_mark")
-	if typeof(mark) != TYPE_DICTIONARY or a.get("on_foot", false):
+	if int(a.get("player", {}).get("map_level", 0)) < 0 or typeof(mark) != TYPE_DICTIONARY or a.get("on_foot", false):
 		_last_track = null
 		return
 	var taxi := StateBuffer.blend(a["player"], _frame["b"].get("player", a["player"]), _frame["t"], origin)
@@ -481,14 +409,13 @@ func _lay_track() -> void:
 			var oldest: Array = _trails.pop_front()
 			_track_points -= oldest[1].size()
 			oldest[2].queue_free()
-	_trails[-1][2].queue_redraw()
+	_refresh_trail(_trails[-1])
 
 
 func _new_trail(kind: String, points: Array) -> void:
 	var node := Node2D.new()
 	_tracks.add_child(node)
 	var trail := [kind, points, node]
-	node.draw.connect(_draw_trail.bind(trail))
 	_trails.append(trail)
 
 
@@ -497,14 +424,13 @@ func _snow_cover(point: Array) -> float:
 	return clampf((_snowfall - point[4]) / TRACK_SNOW_COVER_S, 0.0, 1.0)
 
 
-## Fresh snow fades each segment as a whole (its modulate: no redraw) by its
+## Fresh snow fades each segment as a whole (owner alpha becomes mesh transparency) by its
 ## newest point, and a segment snowed over completely goes.
 func _bury_tracks() -> void:
 	for trail in _trails:
 		var cover := _snow_cover(trail[1][-1])
 		trail[2].modulate.a = 1.0 - cover
-		if Buildings3D.opaque:
-			trail[2].queue_redraw()  # the 3D track takes the fade on its redraw
+		_refresh_trail(trail)
 		if cover >= 1.0:
 			_track_points -= trail[1].size()
 			trail[2].queue_free()
@@ -513,7 +439,7 @@ func _bury_tracks() -> void:
 
 ## One trail segment's tyre lines: the rear axle (1.2 m behind the centre),
 ## the front one too where the fronts locked; faint to dark by intensity.
-func _draw_trail(trail: Array) -> void:
+func _refresh_trail(trail: Array) -> void:
 	var started := Time.get_ticks_usec()
 	var node: Node2D = trail[2]
 	var style: Array = TRACK_STYLES.get(trail[0], TRACK_STYLES["rubber"])
@@ -529,15 +455,15 @@ func _draw_trail(trail: Array) -> void:
 					points.append(point[0] + _forward(point[1]) * axle + _right(point[1]) * side)
 					colors.append(color)
 		previous = point
-	if Buildings3D.opaque and Buildings3D.current != null:  # --outdoor-3d: on the road in the 3D view, under the cars
+	if Buildings3D.current != null:
 		Buildings3D.current.track(node, points, colors, style[2], func(at: Vector2) -> float: return float(deck_height.call(at, 0)))
-	elif not colors.is_empty():
-		node.draw_multiline_colors(points, colors, maxf(_px(3.0), style[2]))
 	preload("res://perf.gd").add("tracks_draw", Time.get_ticks_usec() - started)
 
 
 func _process(_delta: float) -> void:
 	view_rect = Buildings3D.view_rect(get_viewport_rect().size).grow(CULL_MARGIN_M)
+	if is_visible_in_tree():
+		_refresh_entities()
 
 
 var _reflectors_drawn := false
@@ -547,12 +473,12 @@ var _reflectors_drawn := false
 ## point on everyone not lit - not in the taxi's beam cone, not within 10 m
 ## of a working street light.
 func _draw_reflectors() -> void:
-	_reflectors_drawn = reflectors_on and not _frame.is_empty()
-	var fx: Node = Buildings3D.current.fx("reflectors") if Buildings3D.opaque and Buildings3D.current != null else null
+	_reflectors_drawn = reflectors_on and not underground and not _frame.is_empty()
+	var fx: Node = Buildings3D.current.fx("reflectors") if Buildings3D.current != null else null
 	if fx != null:
 		fx.clear()
 		fx.commit()  # nothing yet: hidden when the night ends
-	if not _reflectors_drawn:
+	if not _reflectors_drawn or fx == null:
 		return
 	var a: Dictionary = _frame["a"]
 	var b: Dictionary = _frame["b"]
@@ -572,10 +498,7 @@ func _draw_reflectors() -> void:
 	for walker in walkers:
 		var at := Vector2(walker.x, walker.y)
 		if area.has_point(at) and not reflector_lit(at, Vector2(taxi.x, taxi.y), taxi.z) and not lamp_near.call(at, 10.0):
-			if fx != null:  # a bright point on the walker's jacket, in the shared world
-				fx.blob(_g(at, 1.0), 0.12, 0.12, Color8(255, 255, 245), 6)
-			else:
-				_circle(_reflectors, at, maxf(_px(1.0), 0.35), Color8(255, 255, 245))
+			fx.blob(_g(at, 1.0), 0.12, 0.12, Color8(255, 255, 245), 6)
 	if fx != null:
 		fx.commit()
 
@@ -649,10 +572,12 @@ func headlight_sources() -> Array:
 	var road: Dictionary = a.get("road", {}) if typeof(a.get("road")) == TYPE_DICTIONARY else {}
 	if player.get("engine_on", false):
 		var p := StateBuffer.blend(player, b.get("player", player), t, origin)
-		# Under a higher road: no beams - unless on a bridge itself.
-		if road.get("bridge", false) or not covered.call(Vector2(p.x, p.y), int(road.get("layer", 0))):
+		var map_level := int(player.get("map_level", 0))
+		var presentation_layer := map_level if map_level < 0 else (int(road.get("layer", 0)) if road.get("bridge", false) else 0)
+		# Surface cover hides beams on the surface; a tunnel's own level stays visible.
+		if map_level < 0 or road.get("bridge", false) or not covered.call(Vector2(p.x, p.y), int(road.get("layer", 0))):
 			vehicles.append([Vector2(p.x, p.y), p.z, player.get("width_m", 1.8), false, player.get("length_m", 4.0),
-				int(road.get("layer", 0)) if road.get("bridge", false) else 0])
+				presentation_layer])
 	var later := _by_id(b.get("npcs", []))
 	var area := view_rect.grow(HIGH_BEAM_M - CULL_MARGIN_M)
 	for npc in a.get("npcs", []):
@@ -809,19 +734,6 @@ static func _rect(c: Vector2, f: Vector2, r: Vector2, front: float, rear: float,
 		c + f * rear - r * half_width, c + f * rear + r * half_width])
 
 
-func _poly(points: PackedVector2Array, fill: Color, outline = null, width := -1.0) -> void:
-	if _tint != null:  # a vehicle's: lit by its own light, drawn on _cars
-		_car_shapes.append(["poly", points, _lit(fill), _lit(outline) if outline != null else null, width])
-		return
-	if not drawable(points):
-		return
-	draw_colored_polygon(points, fill)
-	if outline != null:
-		var closed := points.duplicate()
-		closed.append(points[0])
-		draw_polyline(closed, outline, width)
-
-
 ## A vehicle body by type (two-wheelers a body and rider),
 ## then its lamps (_draw_vehicle_lights).
 ## A vehicle's light: the world's ambient plus the street light on it, the
@@ -851,42 +763,9 @@ static func lamp_glow(at: Vector2, glow: Array, level: float, points: PackedVect
 
 func _vehicle(c: Vector2, heading: float, length: float, width: float, color: Color, kind: String,
 		is_taxi: bool, engine_on: bool, braking: bool, reversing: bool, turn_signal: String, signal_elapsed: float, fallen := false,
-		under := false, layer := 0) -> void:
-	_tint = vehicle_light(light_level * float(light_at.call(c)), ambient)  # lit by the street lights it stands under
-	_under = under and not Buildings3D.opaque  # --outdoor-3d: in 3D at its own height, the deck above it hides it
+		_under_bridge := false, layer := 0) -> void:
 	_layer = layer
-	if Buildings3D.opaque:
-		under = false
-	var shapes := _car_shapes
-	var lamps := _lamp_polys
-	var level := light_level
-	if under:  # under a bridge: drawn below its deck, lamps and all; no halos (they'd shine through it)
-		_car_shapes = _under_shapes
-		_lamp_polys = _under_lamps
-		light_level = 0.0  # in the body only the halos read it
 	_vehicle_body(c, heading, length, width, color, kind, is_taxi, engine_on, braking, reversing, turn_signal, signal_elapsed, fallen)
-	_car_shapes = shapes
-	_lamp_polys = lamps
-	light_level = level
-	_tint = null
-
-
-static func _paint(node: Node2D, shapes: Array) -> void:
-	for shape in shapes:
-		match shape[0]:
-			"poly":
-				var indices := body_triangles(shape[1])
-				if indices.is_empty():
-					continue
-				RenderingServer.canvas_item_add_triangle_array(node.get_canvas_item(), indices, shape[1], PackedColorArray([shape[2]]))
-				if shape[3] != null:
-					var closed: PackedVector2Array = shape[1].duplicate()
-					closed.append(shape[1][0])
-					node.draw_polyline(closed, shape[3], shape[4])
-			"circle":
-				_circle(node, shape[1], shape[2], shape[3])
-			"line":
-				node.draw_line(shape[1], shape[2], shape[3], shape[4])
 
 
 ## Body parts are convex: avoid the polygon triangulator's coordinate precision limits.
@@ -913,12 +792,6 @@ static func lamp_mesh(lamps: Array) -> Array:
 		colors.append_array(PackedColorArray([lamp[1], lamp[1], lamp[1], lamp[1]]))
 		triangles.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
 	return [points, colors, triangles]
-
-
-static func _paint_lamps(node: Node2D, lamps: Array) -> void:
-	var mesh := lamp_mesh(lamps)
-	if not mesh[2].is_empty():
-		RenderingServer.canvas_item_add_triangle_array(node.get_canvas_item(), mesh[2], mesh[0], mesh[1])
 
 
 ## A polygon Godot can triangulate: finite points, some area. A lamp or a
@@ -949,44 +822,19 @@ static func drawable(points: PackedVector2Array) -> bool:
 	return true
 
 
-func _lit(color: Color) -> Color:
-	return Color(minf(color.r * _tint.r, 1.0), minf(color.g * _tint.g, 1.0), minf(color.b * _tint.b, 1.0), color.a)
-
-
 ## A trailer's body between two states: [x, y, heading, length, width, kind].
 func _trailer(a: Array, b: Array, t: float) -> void:
 	var c := Vector2(lerpf(a[0], b[0], t) - origin.x, -(lerpf(a[1], b[1], t) - origin.y))
-	if Buildings3D.opaque and Buildings3D.current != null:  # step 6: a 3D caravan, its tail lights with its tow's engine
+	if Buildings3D.current != null:
 		Buildings3D.current.vehicle("trailer", c, lerp_angle(a[2], b[2], t), float(a[3]), float(a[4]), Color.WHITE, Buildings3D.LAMPS_ON)
-		return
-	_tint = vehicle_light(light_level * float(light_at.call(c)), ambient)  # lit like a vehicle (_vehicle)
-	_trailer_body(c, lerp_angle(a[2], b[2], t), float(a[3]), float(a[4]), str(a[5]))
-	_tint = null
-
-
-## A caravan from above: the white body, its window and stripes, the
-## drawbar reaching forward to the hitch, and its own tail lights.
-func _trailer_body(c: Vector2, heading: float, length: float, width: float, _kind: String) -> void:
-	var f := _forward(heading)
-	var r := _right(heading)
-	var hl := length * 0.5
-	var hw := width * 0.5
-	var box := Color8(238, 234, 220)
-	_car_shapes.append(["line", c + f * hl, c + f * (hl + 0.9), _lit(Color8(165, 168, 162)), maxf(_px(1.5), hw * 0.14)])  # the drawbar
-	_poly(_rect(c, f, r, hl, -hl, hw), box, RS.OUTLINE)
-	_poly(_rect(c, f, r, hl * 0.92, -hl * 0.92, hw * 0.84), box.lightened(0.05))
-	_poly(_rect(c, f, r, hl * 0.55, hl * 0.2, hw * 0.34), Color8(120, 150, 160))  # the roof window
-	for side: float in [1.0, -1.0]:
-		_car_shapes.append(["line", c + f * hl * 0.9 + r * hw * 0.8 * side, c - f * hl * 0.9 + r * hw * 0.8 * side,
-			_lit(Color8(156, 108, 66)), maxf(_px(1.0), hw * 0.07)])
-		_poly(_rect(c - f * hl * 0.97 + r * hw * 0.7 * side, f, r, hl * 0.03, -hl * 0.03, hw * 0.16), Color8(183, 45, 39))  # tail lights
 
 
 func _vehicle_body(c: Vector2, heading: float, length: float, width: float, color: Color, kind: String,
 		is_taxi: bool, engine_on: bool, braking: bool, reversing: bool, turn_signal: String, signal_elapsed: float, fallen := false) -> void:
-	length = maxf(length, _px(5.0))
-	width = maxf(width, _px(2.5))
-	if Buildings3D.opaque and Buildings3D.current != null and kind in VEHICLES_3D:  # step 6: every vehicle in the 3D view
+	var renderer: Node2D = Buildings3D.current
+	if renderer == null:
+		return
+	if kind in VEHICLES_3D:
 		var pose := body_pose(c, heading, length, width, _layer, "taxi" if _driven else vehicle_id)
 		if log_poses:
 			pose_log.append([kind, c, _layer, vehicle_id, false])
@@ -994,154 +842,36 @@ func _vehicle_body(c: Vector2, heading: float, length: float, width: float, colo
 			last_pitch[kind] = pose.y
 		var extra := {"riding": engine_on and not fallen, "fallen": fallen, "plough": ploughing and kind == "tractor",
 			"beacon": ploughing and kind == "tractor" and fmod(_clock, 0.8) < 0.4}
-		if kind in Buildings3D.MODEL_VARIANTS or kind == "motorcycle":  # the model variant, and the rider's look, come from the id
+		if kind in Buildings3D.MODEL_VARIANTS or kind == "motorcycle":
 			extra["id"] = vehicle_id
 		if kind == "bicycle" and engine_on and not fallen:
 			extra["phase"] = _crank_phase(vehicle_id, c)
-		Buildings3D.current.vehicle(kind, c, heading, length, width, color, lamp_bits(engine_on, braking, reversing, turn_signal, signal_elapsed),
+		renderer.vehicle(kind, c, heading, length, width, color, lamp_bits(engine_on, braking, reversing, turn_signal, signal_elapsed),
 			pose.x, extra, Vector2(pose.y, pose.z))
 		return
-	var f := _forward(heading)
-	var r := _right(heading)
-	var hl := length * 0.5
-	var hw := width * 0.5
-	if kind == "bicycle":  # tyres, frame, bars; the rider (in `color`) only while riding (engine_on: not PARKED)
-		var tyre := _lit(Color8(28, 28, 28))
-		var thin := maxf(_px(1.0), hl * 0.12)
-		var flat := fallen
-		if flat:  # lying on its side, the rider gone (a pedestrian beside it)
-			f = _forward(heading - PI / 2.0)
-			r = _right(heading - PI / 2.0)
-		for end: float in [0.62, -0.62]:
-			_car_shapes.append(["line", c + f * hl * (end + 0.33), c + f * hl * (end - 0.33), tyre, maxf(_px(1.5), hw * 0.55)])
-		_car_shapes.append(["line", c + f * hl * 0.62, c - f * hl * 0.62, _lit(color.darkened(0.25)), thin])  # frame
-		_car_shapes.append(["line", c + f * hl * 0.5 + r * hw * 0.9, c + f * hl * 0.5 - r * hw * 0.9, tyre, thin])  # handlebar
-		if engine_on and not flat:
-			_poly(_rect(c - f * hl * 0.05, f, r, hl * 0.28, -hl * 0.32, hw * 0.95), color, RS.OUTLINE)  # back and shoulders
-			_car_shapes.append(["circle", c + f * hl * 0.18, hw * 0.55, _lit(Color8(236, 196, 160))])  # head
-		return
-	if kind == "e_scooter":  # small wheels, a deck in the rental fleet's green, the stem and bars; the standing rider (in `color`) while ridden
-		if fallen:  # lying on its side, the rider gone
-			f = _forward(heading - PI / 2.0)
-			r = _right(heading - PI / 2.0)
-		var tyre := _lit(Color8(28, 28, 28))
-		var thin := maxf(_px(1.0), hl * 0.1)
-		for end: float in [0.78, -0.78]:
-			_car_shapes.append(["line", c + f * hl * (end + 0.18), c + f * hl * (end - 0.18), tyre, maxf(_px(1.5), hw * 0.4)])
-		_poly(_rect(c, f, r, hl * 0.62, -hl * 0.72, hw * 0.32), _lit(Color8(40, 160, 110)), RS.OUTLINE)  # the deck
-		_car_shapes.append(["line", c + f * hl * 0.78 + r * hw, c + f * hl * 0.78 - r * hw, tyre, thin])  # handlebar
-		if engine_on and not fallen:  # feet on the deck, arms forward to the bars
-			_car_shapes.append(["line", c + f * hl * 0.15 + r * hw * 0.5, c + f * hl * 0.72 + r * hw * 0.85, _lit(color), thin])
-			_car_shapes.append(["line", c + f * hl * 0.15 - r * hw * 0.5, c + f * hl * 0.72 - r * hw * 0.85, _lit(color), thin])
-			_poly(_rect(c, f, r, hl * 0.28, -hl * 0.12, hw * 0.95), color, RS.OUTLINE)  # back and shoulders
-			_car_shapes.append(["circle", c + f * hl * 0.1, hw * 0.55, _lit(Color8(236, 196, 160))])  # head
-		return
-	if kind in TWO_WHEELERS:  # a motorbike from above: tyres, tank in its paint, seat, bars; the rider while ridden
-		if fallen:  # lying on its side, the rider gone
-			f = _forward(heading - PI / 2.0)
-			r = _right(heading - PI / 2.0)
-		var tyre := _lit(Color8(26, 26, 26))
-		var dark := _lit(Color8(40, 40, 42))
-		var thin := maxf(_px(1.0), hw * 0.12)
-		_car_shapes.append(["line", c - f * hl * 0.98, c - f * hl * 0.42, tyre, maxf(_px(2.0), hw * 0.55)])  # the fat rear tyre
-		_car_shapes.append(["line", c + f * hl * 0.98, c + f * hl * 0.52, tyre, maxf(_px(1.5), hw * 0.42)])
-		_poly(PackedVector2Array([c + f * hl * 0.52 + r * hw * 0.30, c + f * hl * 0.52 - r * hw * 0.30, c - f * hl * 0.10 - r * hw * 0.62,
-			c - f * hl * 0.55 - r * hw * 0.45, c - f * hl * 0.55 + r * hw * 0.45, c - f * hl * 0.10 + r * hw * 0.62]), color, RS.OUTLINE)  # tank and tail
-		_poly(_rect(c, f, r, -hl * 0.08, -hl * 0.50, hw * 0.34), dark)  # the seat
-		_car_shapes.append(["line", c + f * hl * 0.48 + r * hw, c + f * hl * 0.48 - r * hw, dark, thin])  # handlebar
-		_poly(_rect(c, f, r, hl * 0.99, hl * 0.86, hw * 0.22), _lit(Color8(250, 240, 200)) if engine_on else _lit(Color8(170, 170, 160)))  # headlight
-		_poly(_rect(c, f, r, -hl * 0.86, -hl * 0.96, hw * 0.22), Color8(255, 60, 50) if braking else Color8(150, 35, 30))  # tail light
-		if engine_on and not fallen:  # the rider: arms to the bars, back and shoulders, a helmet in the bike's paint
-			var jacket := _lit(Color8(34, 34, 38))
-			for side: float in [1.0, -1.0]:
-				_car_shapes.append(["line", c + f * hl * 0.05 + r * hw * 0.62 * side, c + f * hl * 0.46 + r * hw * 0.85 * side, jacket, maxf(_px(1.0), hw * 0.2)])
-			_poly(_rect(c, f, r, hl * 0.12, -hl * 0.30, hw * 0.78), jacket, RS.OUTLINE)
-			_car_shapes.append(["circle", c + f * hl * 0.16, hw * 0.48, _lit(color.lightened(0.15))])
-			_car_shapes.append(["line", c + f * hl * 0.30 + r * hw * 0.28, c + f * hl * 0.30 - r * hw * 0.28, _lit(Color8(20, 24, 30)), maxf(_px(1.0), hw * 0.14)])  # visor
-		return
-	match kind:
-		"bus":
-			var body := PackedVector2Array([c + f * hl + r * hw * 0.72, c + f * hl - r * hw * 0.72, c + f * hl * 0.9 - r * hw,
-				c - f * hl - r * hw, c - f * hl + r * hw, c + f * hl * 0.9 + r * hw])
-			_poly(body, color, RS.OUTLINE)
-			var detail := color.darkened(28.0 / 255.0)
-			for hatch: float in [hl * 0.55, -hl * 0.62]:
-				_poly(_rect(c, f, r, hatch + hl * 0.07, hatch - hl * 0.07, hw * 0.30), detail, Color8(30, 30, 30))
-			_poly(_rect(c, f, r, hl * 0.05, -hl * 0.26, hw * 0.28), detail, Color8(30, 30, 30))
-		"tractor":  # big rear wheels, small front ones, a narrow bonnet, the cab over the rear axle
-			var tyre := Color8(25, 25, 25)
-			for side: float in [1.0, -1.0]:
-				_poly(_rect(c + r * hw * 0.80 * side, f, r, -hl * 0.20, -hl * 0.90, hw * 0.20), tyre)
-				_poly(_rect(c + r * hw * 0.62 * side, f, r, hl * 0.90, hl * 0.50, hw * 0.13), tyre)
-			_poly(_rect(c, f, r, hl, -hl * 0.10, hw * 0.36), color, RS.OUTLINE)
-			_poly(_rect(c, f, r, -hl * 0.05, -hl * 0.95, hw * 0.58), color, RS.OUTLINE)
-			_poly(_rect(c, f, r, -hl * 0.15, -hl * 0.85, hw * 0.48), RS.WINDSHIELD)
-			_poly(_rect(c, f, r, -hl * 0.30, -hl * 0.72, hw * 0.40), color.darkened(0.12))
-			if ploughing:  # an angled blade ahead, wider than the tractor, and the amber beacon on the cab
-				_poly(PackedVector2Array([c + f * hl * 1.30 + r * hw * 1.2, c + f * hl * 1.16 + r * hw * 1.2,
-					c + f * hl * 1.02 - r * hw * 1.2, c + f * hl * 1.16 - r * hw * 1.2]), Color8(240, 150, 20), RS.OUTLINE)
-				_car_shapes.append(["line", c + f * hl * 1.02, c + f * hl * 0.9, _lit(Color8(60, 60, 60)), maxf(_px(1.0), hw * 0.12)])
-				var beacon := _rect(c - f * hl * 0.5, f, r, hl * 0.08, -hl * 0.08, hw * 0.12)
-				if fmod(_clock, 0.8) < 0.4:
-					_lamp_polys.append([beacon, RS.TURN_SIGNAL])  # unshaded: it shines at night
-				else:
-					_poly(beacon, RS.TURN_SIGNAL.darkened(0.5))
-		"camper_van":  # a motorhome: a van cab in its own colour, the long white living box over it
-			var box := Color8(238, 234, 220)
-			_poly(_rect(c, f, r, hl, -hl, hw), box, RS.OUTLINE)
-			_poly(_rect(c, f, r, hl, hl * 0.62, hw * 0.92), color, RS.OUTLINE)  # the cab's bonnet
-			_poly(_trapezoid(c, f, r, hl * 0.62, hl * 0.46, hw * 0.84, hw * 0.88), RS.WINDSHIELD)
-			_poly(_rect(c, f, r, hl * 0.4, -hl * 0.92, hw * 0.86), box.lightened(0.05))
-			_poly(_rect(c, f, r, hl * 0.05, -hl * 0.25, hw * 0.34), Color8(120, 150, 160))  # the roof window
-			_poly(_rect(c, f, r, -hl * 0.45, -hl * 0.6, hw * 0.3), Color8(186, 185, 170))  # a roof vent
-			for side: float in [1.0, -1.0]:  # the stripe along its side
-				_car_shapes.append(["line", c + f * hl * 0.42 + r * hw * 0.93 * side, c - f * hl * 0.95 + r * hw * 0.93 * side,
-					_lit(color.darkened(0.1)), maxf(_px(1.0), hw * 0.08)])
-		"truck":
-			_poly(_rect(c, f, r, hl * 0.18, -hl, hw), color, RS.OUTLINE)
-			_poly(_rect(c, f, r, hl * 0.08, -hl * 0.86, hw * 0.78), color.lightened(28.0 / 255.0))
-			_poly(_rect(c, f, r, hl, hl * 0.24, hw * 0.92), color, RS.OUTLINE)
-			_poly(_rect(c, f, r, hl * 0.72, hl * 0.52, hw * 0.72), RS.TRUCK_WINDSHIELD)
-			_car_shapes.append(["line", c + f * hl * 0.20 - r * hw, c + f * hl * 0.20 + r * hw, _lit(Color8(35, 35, 35)), _px(2.0)])
-		_:
-			# A car from above: body, the roof in its own (darker) colour, the
-			# windshield sloping down to the bonnet, the smaller rear window,
-			# and on a taxi the roof light - lit while a fare is on.
-			var shape: Array = VAN_SHAPE if kind == "van" else CAR_SHAPES[0 if is_taxi else body_style % CAR_SHAPES.size()]
-			var cars_3d: Node2D = Buildings3D.current
-			if cars_3d != null and not _under and not fallen:  # godot-cars-3d: the body in the 3D view
-				if is_taxi and cars_3d.windshield_on and not cars_3d.chase_on and not first_person:
-					return  # the camera is inside this body
-				var lit := engine_on and taxi_sign_on
-				var lamps := lamp_bits(engine_on, braking, reversing, turn_signal, signal_elapsed)
-				var tilt := Vector2.ZERO
-				var height := 0.0
-				if Buildings3D.opaque:  # visual stance from the road under the wheels, eased so it doesn't jitter
-					var in_air: bool = _driven and bool(_player_air[2])
-					var pose := body_pose(c, heading, length, width, _layer, "taxi" if _driven else vehicle_id, Callable(), in_air)
-					if log_poses:
-						pose_log.append(["car", c, _layer, vehicle_id, false])
-					height = pose.x
-					tilt = Vector2(pose.y, pose.z)
-					if _driven:  # the driven vehicle may leave the road over a crest or a bump: the hop is the server's (vertical.py)
-						air_height = float(_player_air[0]) if in_air else 0.0
-						height += air_height
-						if in_air:
-							var counters: Dictionary = preload("res://perf.gd").counters
-							counters["airborne_frames"] = counters.get("airborne_frames", 0) + 1
-						else:  # the landing bump: nose down, body squats
-							var squat := landing_squat(float(_player_air[1]))
-							height -= squat.x
-							tilt.x -= squat.y
-				cars_3d.car(c, heading, length, width, color, shape, (2 if lit else 1) if is_taxi else 0, lamps,
-					height, tilt, null if is_taxi else vehicle_id)
-				if Buildings3D.opaque:  # --outdoor-3d: its lamps are emissive parts of the body, the beams 3D lights
-					return
-				if is_taxi and lit:
-					lamp_glow(c - f * hl * 0.14, TAXI_SIGN_GLOW, light_level, glow_points, glow_colors, glow_triangles)
-			else:
-				_car_body_2d(c, f, r, hl, hw, color, shape, is_taxi, engine_on)
-	_vehicle_lamps(c, f, r, length, width, hl, hw, engine_on, braking, reversing, turn_signal, signal_elapsed)
+	if is_taxi and renderer.windshield_on and not renderer.chase_on and not first_person:
+		return  # the camera is inside this body
+	var shape: Array = VAN_SHAPE if kind == "van" else CAR_SHAPES[0 if is_taxi else body_style % CAR_SHAPES.size()]
+	var lit := engine_on and taxi_sign_on
+	var lamps := lamp_bits(engine_on, braking, reversing, turn_signal, signal_elapsed)
+	var in_air: bool = _driven and bool(_player_air[2])
+	var pose := body_pose(c, heading, length, width, _layer, "taxi" if _driven else vehicle_id, Callable(), in_air)
+	if log_poses:
+		pose_log.append(["car", c, _layer, vehicle_id, false])
+	var height := pose.x
+	var tilt := Vector2(pose.y, pose.z)
+	if _driven:
+		air_height = float(_player_air[0]) if in_air else 0.0
+		height += air_height
+		if in_air:
+			var counters: Dictionary = preload("res://perf.gd").counters
+			counters["airborne_frames"] = counters.get("airborne_frames", 0) + 1
+		else:
+			var squat := landing_squat(float(_player_air[1]))
+			height -= squat.x
+			tilt.x -= squat.y
+	renderer.car(c, heading, length, width, color, shape, (2 if lit else 1) if is_taxi else 0, lamps,
+		height, tilt, null if is_taxi else vehicle_id)
 
 
 const TILT_EASE_S := 0.058  # the stance eases toward the slope with this time constant (0.25 per frame at 60 Hz)
@@ -1203,7 +933,7 @@ func body_pose(c: Vector2, heading: float, length: float, width: float, layer: i
 	return Vector3(float(surface.call(c)), tilt.x, tilt.y)
 
 
-## Step 6 (--outdoor-3d): the kinds buildings_3d.vehicle builds (cars, vans and taxis: car()).
+## The kinds buildings_3d.vehicle builds (cars, vans and taxis: car()).
 const VEHICLES_3D := ["bus", "truck", "tractor", "camper_van", "motorcycle", "bicycle", "e_scooter"]
 
 
@@ -1216,128 +946,33 @@ static func lamp_bits(engine_on: bool, braking: bool, reversing: bool, turn_sign
 		| (Buildings3D.LAMPS_RIGHT if signal_on and turn_signal in ["right", "hazard"] else 0)
 
 
-func _car_body_2d(c: Vector2, f: Vector2, r: Vector2, hl: float, hw: float, color: Color, shape: Array, is_taxi: bool, engine_on: bool) -> void:
-	_poly(_rect(c, f, r, hl, -hl, hw), color, RS.OUTLINE)
-	var glass_front: float = shape[0]
-	var roof_front: float = shape[1]
-	var roof_rear: float = shape[2]
-	var glass_rear: float = shape[3]
-	var roof_half: float = shape[4]
-	_poly(_trapezoid(c, f, r, hl * glass_front, hl * roof_front, hw * 0.86, hw * roof_half), RS.WINDSHIELD)
-	_poly(_rect(c, f, r, hl * roof_front, hl * roof_rear, hw * roof_half), color.darkened(0.12))
-	if glass_rear < roof_rear:
-		_poly(_trapezoid(c, f, r, hl * roof_rear, hl * glass_rear, hw * roof_half, hw * minf(roof_half + 0.08, 0.86)), RS.WINDSHIELD)
-	match shape[5]:
-		"bed":  # a pickup's open load bed behind the cab
-			_poly(_rect(c, f, r, hl * (glass_rear - 0.06), -hl * 0.92, hw * 0.8), color.darkened(0.35), color.darkened(0.55))
-		"rails":  # roof rails: an estate or an SUV
-			for side: float in [1.0, -1.0]:
-				_car_shapes.append(["line", c + f * hl * roof_front + r * hw * roof_half * 0.82 * side,
-					c + f * hl * roof_rear + r * hw * roof_half * 0.82 * side, _lit(color.darkened(0.5)), maxf(_px(1.0), hw * 0.08)])
-		"stripes":  # a sports car's bonnet stripes
-			for side: float in [1.0, -1.0]:
-				_car_shapes.append(["line", c + f * hl * 0.98 + r * hw * 0.18 * side,
-					c + f * hl * glass_front + r * hw * 0.18 * side, _lit(color.lightened(0.55)), maxf(_px(1.0), hw * 0.12)])
-		"door":  # a van's sliding door seam
-			_car_shapes.append(["line", c + f * hl * 0.1 + r * hw, c - f * hl * 0.35 + r * hw, _lit(color.darkened(0.45)), maxf(_px(1.0), hw * 0.06)])
-	if is_taxi:
-		var roof_light := _rect(c, f, r, -hl * 0.06, -hl * 0.22, hw * 0.42)
-		_poly(_rect(c, f, r, -hl * 0.04, -hl * 0.24, hw * 0.48), Color8(30, 30, 30))  # its frame, readable on a yellow roof
-		if engine_on and taxi_sign_on:
-			_lamp_polys.append([roof_light, RS.TAXI_SIGN])  # unshaded: it shines at night
-			lamp_glow(c - f * hl * 0.14, TAXI_SIGN_GLOW, light_level, glow_points, glow_colors, glow_triangles)
-		else:
-			_poly(roof_light, RS.TAXI_SIGN.darkened(0.45), Color8(30, 30, 30))
-
-
-func _vehicle_lamps(c: Vector2, f: Vector2, r: Vector2, length: float, width: float, hl: float, hw: float,
-		engine_on: bool, braking: bool, reversing: bool, turn_signal: String, signal_elapsed: float) -> void:
-	# Lamps (inset, sizes and colours as _draw_vehicle_lights, in metres).
-	var light_r := maxf(_px(1.2), width * 0.18)
-	var light_len := minf(width * 0.25, maxf(_px(1.0), light_r * 2.4))
-	var light_w := minf(length * 0.08, maxf(_px(1.0), light_r * 0.75))
-	var inset := hw * 0.7
-	var tip := hl - _px(0.5)
-	for side: float in [1.0, -1.0]:
-		var front: Vector2 = c + f * tip + r * inset * side
-		_lamp_polys.append([_rect(front, f, r, light_w * 0.5, -light_w * 0.5, light_len * 0.5), RS.HEADLIGHT if engine_on else RS.HEADLIGHT_OFF])
-		var rear: Vector2 = c - f * tip + r * inset * side
-		var scale := 1.2 if braking else 1.0
-		var tail := RS.BRAKE_LIGHT if braking else (RS.TAILLIGHT if engine_on else RS.TAILLIGHT_OFF)
-		_lamp_polys.append([_rect(rear, f, r, light_w * 0.5 * scale, -light_w * 0.5 * scale, light_len * 0.5 * scale), tail])
-		if braking or engine_on:
-			lamp_glow(rear - f * 0.15, BRAKE_GLOW if braking else TAIL_GLOW, light_level, glow_points, glow_colors, glow_triangles)
-	if reversing:
-		var rear := c - f * tip
-		_lamp_polys.append([_rect(rear, f, r, light_r * 0.325, -light_r * 0.325, light_len * 0.325), RS.REVERSE_LIGHT])
-		lamp_glow(rear - f * REVERSE_GLOW[1] * 0.45, REVERSE_GLOW, light_level, glow_points, glow_colors, glow_triangles)
-	if turn_signal != "" and RS.signal_lit(signal_elapsed):
-		for signal_side: float in ([1.0, -1.0] if turn_signal == "hazard" else [1.0 if turn_signal == "right" else -1.0]):
-			for end: float in [1.0, -1.0]:
-				var lamp: Vector2 = c + f * tip * end + r * hw * 0.88 * signal_side
-				_lamp_polys.append([_rect(lamp, f, r, light_w * 0.6, -light_w * 0.6, maxf(_px(1.0), light_len * 0.45) * 0.5), RS.TURN_SIGNAL])
-
-
 ## Four rising, fading puffs (crash smoke and exhaust; sizes in screen
 ## pixels). `behind` trails them out of the back; `strength` (exhaust: the
 ## throttle) makes them thicker, darker, bigger and faster - an idling
 ## engine only breathes faintly.
-func _smoke(c: Vector2, heading: float, length: float, t: float, behind := false, strength := 1.0) -> void:
+func _smoke(c: Vector2, heading: float, length: float, t: float, behind := false, strength := 1.0, presentation_layer := 0) -> void:
 	if not smoke_enabled:
 		return
 	var f := _forward(heading)
 	var r := _right(heading)
 	var base := c + f * (length * 0.4) * (-1.0 if behind else 1.0)
-	if Buildings3D.opaque and Buildings3D.current != null:  # step 6: puffs with depth, rising from the 3D car
+	if Buildings3D.current != null:
+		var elevation := float(deck_height.call(c, presentation_layer))
 		for i in 4:
 			var age := fmod(t * lerpf(1.5, 3.5, strength) + i * 0.7, 2.0)
 			var drift := -f * age * lerpf(0.8, 1.8, strength) if behind else r * sin(t * 3.0 + i) * 0.3 * age
 			var color: Color = RS.SMOKE.darkened(0.35 * strength) if behind else RS.SMOKE
 			var fade: float = RS.SMOKE_MAX_ALPHA * (lerpf(0.35, 1.3, strength) if behind else 1.0)
 			color.a = clampf((1.0 - age / 2.0) * fade, 0.0, fade)
-			Buildings3D.current.puff(base + drift, (0.4 + age * 0.4) if behind else (1.2 + age * 1.6),
+			Buildings3D.current.puff(base + drift, elevation + ((0.4 + age * 0.4) if behind else (1.2 + age * 1.6)),
 				(0.25 + age * 0.35) * (lerpf(0.7, 1.4, strength) if behind else 1.0), color)
 		return
-	for i in 4:
-		var offset_t := fmod(t * lerpf(1.5, 3.5, strength) + i * 0.7, 2.0)
-		var puff := base
-		if behind:
-			puff += -f * _px(offset_t * lerpf(8.0, 18.0, strength)) + Vector2(0, -_px(offset_t * 3.0)) + r * _px(sin(t * 3.0 + i) * 2.0 * offset_t)
-		else:
-			puff += r * _px(sin(t * 3.0 + i) * 4.0 * offset_t) + Vector2(0, -_px(offset_t * 14.0))
-		var smoke: Color = RS.SMOKE.darkened(0.35 * strength) if behind else RS.SMOKE
-		var max_alpha: float = RS.SMOKE_MAX_ALPHA * (lerpf(0.35, 1.3, strength) if behind else 1.0)
-		smoke.a = clampf((1.0 - offset_t / 2.0) * max_alpha, 0.0, max_alpha)
-		# draw_circle, not the shared _disc mesh: on this node the mesh puffs stopped showing after a while, for good
-		draw_circle(puff, _px((3.0 + offset_t * 5.0) * (lerpf(0.7, 1.4, strength) if behind else 1.0)), smoke)
 
 
 ## Someone lying flat along `h` (their heading, head first): spread out -
 ## legs splayed behind, arms flung to the sides; a hockey player's stick
 ## dropped beside them.
-func _fallen(c: Vector2, h: Vector2, side: Vector2, radius: float, clothing: Color, hockey: bool) -> void:
-	var hip := c - h * radius * 0.35
-	var shoulders := c + h * radius * 0.45
-	_rotated_ellipse(c + Vector2(0, radius * 0.25), h, radius * 1.5, radius * 0.75, RS.PED_SHADOW)
-	if hockey:
-		_canvas.draw_line(c + side * radius * 1.15 - h * radius * 0.9, c + side * radius * 1.15 + h * radius * 1.3,
-			_person_lit(STICK_SHAFT), maxf(_px(1.0), radius * 0.12))
-	for limb_side: float in [-1.0, 1.0]:
-		_canvas.draw_line(hip, hip - h * radius * 0.95 + side * radius * 0.45 * limb_side, _person_lit(RS.PED_LEGS), maxf(_px(1.0), radius * 0.28))
-		_canvas.draw_line(shoulders, shoulders + h * radius * 0.2 + side * radius * 0.9 * limb_side, _person_lit(clothing), maxf(_px(1.0), radius * 0.22))
-	_rotated_ellipse(c, h, radius * 0.8, radius * 0.5, clothing)
-	var head := shoulders + h * radius * 0.5
-	_circle(_canvas, head, maxf(_px(2.0), radius * 0.42), _person_lit(RS.PED_HAIR))
-	_circle(_canvas, head + h * radius * 0.08, maxf(_px(1.0), radius * 0.3), _person_lit(RS.PED_HEAD))
-
-
 ## An ellipse with its `rx` axis along `along`.
-func _rotated_ellipse(c: Vector2, along: Vector2, rx: float, ry: float, color: Color) -> void:
-	_canvas.draw_set_transform(c, along.angle(), Vector2(rx, ry))
-	_circle(_canvas, Vector2.ZERO, 1.0, _person_lit(color))
-	_canvas.draw_set_transform(Vector2.ZERO)
-
-
 const VOMIT_EDGE := [Vector2(-1.15, -0.12), Vector2(-0.77, -0.34), Vector2(-0.89, -0.59),
 	Vector2(-0.3, -0.5), Vector2(0.05, -0.72), Vector2(0.33, -0.48), Vector2(0.88, -0.55),
 	Vector2(0.8, -0.24), Vector2(1.24, 0.02), Vector2(0.91, 0.19), Vector2(1.04, 0.43),
@@ -1373,16 +1008,6 @@ func _vomit_puddle(at: Vector2, world_position: Vector2) -> void:
 			var local := Vector2(bit.x, bit.y).rotated(angle)
 			_marks.disc(ground + Vector3(local.x, 0.01, local.y), bit.z, Color8(151, 143, 79) if i % 2 == 0 else Color8(78, 88, 43), 8)
 		return
-	draw_set_transform(at, angle)
-	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _vomit_triangles, _vomit_edge, PackedColorArray([Color8(105, 115, 62)]))
-	for splash in VOMIT_SPLASHES:
-		_circle(self, Vector2(splash.x, splash.y), splash.z, Color8(112, 120, 64, 220))
-	for i in VOMIT_BITS.size():
-		var bit: Vector3 = VOMIT_BITS[i]
-		_circle(self, Vector2(bit.x, bit.y), bit.z, Color8(151, 143, 79) if i % 2 == 0 else Color8(78, 88, 43))
-	draw_set_transform(Vector2.ZERO)
-
-
 ## draw_circle's 64-segment disc as one shared mesh: draw_circle rebuilds the
 ## polygon and its vertex buffer every call (~8 us each in the Compatibility
 ## renderer, rrt-019.1); a mesh command is moved and tinted instead.
@@ -1406,12 +1031,6 @@ static func _circle(canvas: CanvasItem, at: Vector2, radius: float, color: Color
 	canvas.draw_mesh(_disc, null, Transform2D(0.0, Vector2(radius, radius), 0.0, at), color)
 
 
-func _ellipse(c: Vector2, rx: float, ry: float, color: Color) -> void:
-	_canvas.draw_set_transform(c, 0.0, Vector2(rx, ry))
-	_circle(_canvas, Vector2.ZERO, 1.0, _person_lit(color))
-	_canvas.draw_set_transform(Vector2.ZERO)
-
-
 const SANTA_HAT := [Vector2(0, -0.4), Vector2(0, 0.4), Vector2(-0.65, 0.3)]
 const ELF_HAT := [Vector2(0, -0.38), Vector2(0, 0.38), Vector2(-1.05, 0.42)]  # a tonttu's: longer, its tip drooping
 const ELF_RADIUS_M := 0.32  # a child's size: the people are 0.45
@@ -1422,139 +1041,16 @@ const ELF_RADIUS_M := 0.32  # a child's size: the people are 0.45
 ## A bottle in the right hand (server "bottle"); while drinking (hanging
 ## out) it goes up to the mouth for a sip now and then, on each person's
 ## own beat.
-func _bottle(c: Vector2, h: Vector2, side: Vector2, radius: float, ped: Dictionary, head: Vector2) -> void:
-	if not ped.get("bottle", false):
-		return
-	var hand := c + side * radius * 0.62 + h * radius * 0.25
-	var sipping := false
-	if ped.get("drinking", false):
-		var beat := fmod(_clock + float(absi(hash(ped.get("id", 0))) % 97) * 0.37, 9.0)
-		sipping = beat < 1.5
-	var neck_dir := (h * 0.8 + side * 0.25).normalized()
-	if sipping:  # at the mouth, tipped up
-		hand = head + side * radius * 0.2 + h * radius * 0.15
-		neck_dir = (h + side * 0.1).normalized()
-	var glass := _person_lit(Color8(52, 104, 58))
-	_canvas.draw_line(hand - neck_dir * radius * 0.25, hand + neck_dir * radius * 0.2, glass, maxf(_px(1.5), radius * 0.2))
-	_canvas.draw_line(hand + neck_dir * radius * 0.2, hand + neck_dir * radius * 0.38, _person_lit(Color8(40, 80, 44)), maxf(_px(1.0), radius * 0.1))
-
-
-func _pedestrian(c: Vector2, heading: float, ped: Dictionary, animation_time: float) -> void:
-	if _canvas == self:  # drawn lit on _people (_draw_people)
-		_people_rows.append([c, heading, ped, animation_time])
-		return
-	var radius := maxf(_px(4.0), ped.get("radius_m", 0.45))
-	var clothing: Color = _rgb(ped.get("color", [200, 200, 200]))
-	var santa: bool = ped.get("costume", "") == "santa"
-	var elf: bool = ped.get("costume", "") == "elf"
-	if santa or elf:
-		clothing = Color8(190, 30, 35)
-	if ped.get("state", "") in INDOORS:
-		_canvas.draw_arc(c, radius, 0.0, TAU, 16, _person_lit(RS.PED_INDOORS), _px(1.0))
-		return
-	var h := Vector2(cos(heading), -sin(heading))
-	var side := Vector2(-h.y, h.x)
-	var down := Vector2(0, radius)
-	if ped.get("animation_state", "") in ["sunbathing", "swimming"]:
-		_beach_person(c, h, side, radius, clothing, ped["animation_state"] == "swimming", animation_time)
-		return
-	_ellipse(c + down * 0.675, radius * 0.66, radius * 0.325, RS.PED_SHADOW)  # inside the body's outline: wider read as unturning hands
-	if ped.get("animation_state", "") == "riding":
-		_canvas.draw_set_transform(c, -heading)
-		_canvas.draw_rect(Rect2(Vector2(-radius * 1.7, -radius * 1.1), Vector2(radius * 3.4, radius * 2.2)), _person_lit(Color8(224, 93, 46)))
-		_canvas.draw_set_transform(Vector2.ZERO)
-		_ellipse(c, radius * 0.65, radius * 0.55, clothing)
-		_ellipse(c - down * 0.4, radius * 0.4, radius * 0.4, RS.PED_HEAD)
-		_canvas.draw_line(c - side * radius, c + side * radius, _person_lit(Color8(223, 223, 211)), radius * 0.22)
-		return
-	if ped.get("animation_state", "walking") == "sitting":
-		for sign_side: float in [-1.0, 1.0]:
-			var knee := c + h * radius * 0.8 + side * radius * sign_side * 0.7
-			_canvas.draw_line(c, knee, _person_lit(RS.PED_LEGS), radius * 0.4)
-			_canvas.draw_line(knee, knee - h * radius * 0.6, _person_lit(RS.PED_LEGS), radius * 0.3)
-		_ellipse(c, radius * 0.7, radius * 0.55, clothing)
-		_circle(_canvas, c - h * radius * 0.25, radius * 0.4, _person_lit(RS.PED_HEAD))
-		_bottle(c, h, side, radius, ped, c - h * radius * 0.25)
-	elif ped.get("animation_state", "walking") == "fallen":
-		_fallen(c, h, side, radius, clothing, ped.get("activity", "") == "ice_hockey")
-	else:
-		var gait := sin(animation_time * 10.0) if ped.get("animation_state", "walking") == "walking" else 0.0
-		var leg_start := c - h * radius * 0.15 + down * 0.45
-		for leg_side: float in [-1.0, 1.0]:
-			var leg_end: Vector2 = leg_start + side * radius * 0.42 * leg_side + h * radius * (0.12 + gait * 0.45 * leg_side) + down * 0.45
-			_canvas.draw_line(leg_start, leg_end, _person_lit(RS.PED_LEGS), maxf(_px(1.0), radius * 0.28))
-		_ellipse(c + down * 0.425, radius * 0.72, radius * 0.775, RS.PED_SHADOW)
-		_ellipse(c + down * 0.405, radius * 0.58, radius * 0.625, clothing)
-		if not ped.get("activity", "") in ["ice_hockey", "beach_volleyball", "brawl", "tennis"] and not ped.has("golf"):
-			for arm_side: float in [-1.0, 1.0]:  # swinging against the legs; those activities draw their own arms
-				var shoulder := c + side * radius * 0.5 * arm_side + down * 0.3
-				var hand := shoulder + side * radius * 0.12 * arm_side + h * radius * (-0.05 - gait * 0.4 * arm_side)
-				_canvas.draw_line(shoulder, hand, _person_lit(clothing.darkened(0.15)), maxf(_px(1.0), radius * 0.22))
-				_circle(_canvas, hand, maxf(_px(0.8), radius * 0.13), _person_lit(RS.PED_HEAD))
-		var head := c + h * radius * 0.6
-		_circle(_canvas, head, maxf(_px(2.0), radius * 0.48), _person_lit(RS.PED_HAIR))
-		_circle(_canvas, head, maxf(_px(1.0), radius * 0.35), _person_lit(RS.PED_HEAD))
-		_bottle(c, h, side, radius, ped, head)
-		if santa:
-			_canvas.draw_line(c - side * radius * 0.5, c + side * radius * 0.5, _person_lit(Color.WHITE), radius * 0.20)
-			_canvas.draw_line(head - side * radius * 0.38, head + side * radius * 0.38, _person_lit(Color.WHITE), radius * 0.22)
-			_circle(_canvas, head + h * radius * 0.26, radius * 0.3, _person_lit(Color.WHITE))  # beard
-			var tip := head - h * radius * 0.65 + side * radius * 0.3
-			# Triangulate near zero: tiny world-coordinate hats lose precision far from the origin.
-			_canvas.draw_set_transform(head, -heading, Vector2.ONE * radius)
-			_canvas.draw_colored_polygon(PackedVector2Array(SANTA_HAT), _person_lit(clothing))
-			_canvas.draw_set_transform(Vector2.ZERO)
-			_circle(_canvas, tip, radius * 0.17, _person_lit(Color.WHITE))
-		elif elf:  # red clothes and a long red tonttu hat with a white brim and bobble, no beard
-			_canvas.draw_line(head - side * radius * 0.38, head + side * radius * 0.38, _person_lit(Color.WHITE), radius * 0.18)
-			_canvas.draw_set_transform(head, -heading, Vector2.ONE * radius)
-			_canvas.draw_colored_polygon(PackedVector2Array(ELF_HAT), _person_lit(clothing))
-			_canvas.draw_set_transform(Vector2.ZERO)
-			_circle(_canvas, head - h * radius * 1.05 + side * radius * 0.42, radius * 0.14, _person_lit(Color.WHITE))
-		if ped.get("activity", "") == "ice_hockey":
-			var goalie: bool = ped.get("hockey_goalie", false)
-			if goalie:  # leg pads, either side
-				for pad_side: float in [-1.0, 1.0]:
-					_ellipse(c + side * radius * 0.55 * pad_side + down * 0.2, radius * 0.22, radius * 0.5, GOALIE_PADS)
-			_hockey_stick(c, h, side, radius, float(ped.get("stick_swing", 0.0)), goalie)
-		if ped.get("activity", "") == "beach_volleyball":
-			var swing := float(ped.get("stick_swing", 0.0))
-			for arm_side: float in [-1.0, 1.0]:
-				var shoulder := c + side * radius * .55 * arm_side
-				var hand := c + h * radius * (1.0 + swing) + side * radius * .25 * arm_side - Vector2(0, swing * radius)
-				_canvas.draw_line(shoulder, hand, _person_lit(RS.PED_HEAD), radius * .28)
-		if ped.get("activity", "") == "brawl":  # fists up; the striking one thrown forward
-			var punch := float(ped.get("stick_swing", 0.0))
-			for arm_side: float in [-1.0, 1.0]:
-				var reach := 0.8 + (punch * 0.9 if arm_side > 0.0 else 0.0)
-				_canvas.draw_line(c + side * radius * .55 * arm_side, c + h * radius * reach + side * radius * .3 * arm_side,
-					_person_lit(RS.PED_HEAD), radius * .26)
-		if ped.get("activity", "") == "tennis":
-			var swing := float(ped.get("stick_swing", 0.0))
-			var forward := h.rotated(sin(swing * PI) * 1.2)
-			var hand := c + side * radius * .65
-			var grip := hand + forward * radius * 1.3
-			_canvas.draw_line(hand, grip, _person_lit(RS.PED_HEAD), radius * .3)
-			var head_at := grip + forward * radius * .65
-			_canvas.draw_line(grip, head_at, _person_lit(Color8(85, 85, 95)), radius * .15)
-			_canvas.draw_arc(head_at, radius * .6, 0, TAU, 16, _person_lit(Color8(225, 225, 215)), radius * .14)
-			_canvas.draw_line(head_at - side * radius * .45, head_at + side * radius * .45, _person_lit(Color8(170, 190, 180)), radius * .08)
-		if ped.has("golf"):
-			_golf_club(c, h, side, radius, ped["golf"])
-	if ped.has("rage"):  # a brawler's face, after (over) the figure
-		_rage_face(c, heading, float(ped["rage"]), ped.get("animation_state", "") == "fallen")
-	if ped.get("curse_timer", 0.0) > 0.0:
-		var timer: float = ped["curse_timer"]
-		_bubble(c, 1.9, 6.0, str(ped.get("curse_text", "@#*!%")), RS.CURSE_TEXT, RS.CURSE_BORDER,
-			1.0 if timer >= 0.5 else timer / 0.5)
-
-
 ## Live Digitraffic roadworks (the server's zones near the camera, 50 m
 ## pieces): cones and barriers where a lane or the road is closed, with
 ## barriers only at a run's open ends, and the speed-limit sign where a run
 ## begins - drawn from the state, nothing decided here.
 var _open_rows = null  # the state's rows open_ends last ran on: once per snapshot, not per frame
 var _open_cache := []
+func _pedestrian(c: Vector2, heading: float, ped: Dictionary, animation_time: float) -> void:
+	_people_rows.append([c, heading, ped, animation_time])
+
+
 func _live_roadworks(rows: Array) -> void:
 	if not is_same(rows, _open_rows):
 		_open_rows = rows
@@ -1568,11 +1064,8 @@ func _live_roadworks(rows: Array) -> void:
 		var open_end: bool = open[index][1]
 		if not (view_rect.has_point(start) or view_rect.has_point(end)):
 			continue
-		if (row.get("closed", false) or row.get("lane_closed", false)) and Buildings3D.opaque and Buildings3D.current != null:
+		if (row.get("closed", false) or row.get("lane_closed", false)) and Buildings3D.current != null:
 			_roadwork_3d(start, end, float(row.get("half_width_m", 4.0)), row.get("lane_closed", false), [open_start, open_end])
-		elif row.get("closed", false) or row.get("lane_closed", false):
-			MapChunk.draw_roadwork(_canvas, start, end, float(row.get("half_width_m", 4.0)),
-				row.get("lane_closed", false), px_per_m, [open_start, open_end])
 		var limit = row.get("speed_limit_kmh")
 		if limit != null:
 			for i in 2:
@@ -1581,8 +1074,7 @@ func _live_roadworks(rows: Array) -> void:
 					_speed_sign((start if i == 0 else end) - side * 1.3, int(limit), end - start)
 
 
-## Step 6 (--outdoor-3d): a roadworks piece's barrier boards at its open
-## ends and its cones every 25 m, as MapChunk.draw_roadwork lays them out.
+## A roadworks piece's barrier boards at its open ends and cones every 25 m.
 func _roadwork_3d(start: Vector2, end: Vector2, half_width: float, lane_only: bool, barriers: Array) -> void:
 	var length := maxf(start.distance_to(end), 0.001)
 	var normal := (end - start).orthogonal() / length
@@ -1638,17 +1130,6 @@ func _speed_sign(at: Vector2, limit: int, facing := Vector2.RIGHT) -> void:
 		var normal := facing.normalized()
 		_world_text("sign_%d_%d" % [roundi(at.x * 10.0), roundi(at.y * 10.0)], str(limit), plate + Vector3(normal.x, 0.0, normal.y) * 0.02, atan2(normal.x, normal.y), 0.0065, Color8(20, 20, 20))
 		return
-	var r := maxf(_px(7.0), 0.45)
-	_circle(_canvas, at, r, Color8(250, 250, 250))
-	_canvas.draw_arc(at, r * 0.85, 0.0, TAU, 20, Color8(205, 30, 30), r * 0.3)
-	var text := str(limit)
-	var size := maxi(6, int(r * px_per_m * 0.9))
-	_canvas.draw_set_transform(at, 0.0, Vector2.ONE / px_per_m)
-	var width := ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	_canvas.draw_string(ThemeDB.fallback_font, Vector2(-width / 2.0, size * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color8(20, 20, 20))
-	_canvas.draw_set_transform(Vector2.ZERO)
-
-
 ## The player is out of the taxi in a brawl: its figure stands in for theirs.
 static func player_fighting(state: Dictionary) -> bool:
 	for brawl in state.get("brawls", []):
@@ -1703,125 +1184,10 @@ func _brawls(a: Dictionary, b: Dictionary, t: float, view_rect: Rect2) -> int:
 
 ## The server's rage on a fighter's face: a red flush that deepens with it,
 ## and anger marks once it is extreme (taxi_brawls.RAGE_EXTREME). Looks only.
-func _rage_face(c: Vector2, heading: float, rage: float, down: bool) -> void:
-	if rage < 0.1 or down:
-		return
-	var radius := maxf(_px(4.0), 0.45)
-	var head := c + Vector2(cos(heading), -sin(heading)) * radius * 0.6
-	_circle(_canvas, head, maxf(_px(1.0), radius * 0.35), _person_lit(Color(0.85, 0.1, 0.05, 0.6 * rage)))
-	if rage >= 0.7:
-		var mark := head + Vector2(radius * 0.55, -radius * 0.75)
-		for i in 4:
-			var d := Vector2.from_angle(PI * 0.25 + i * PI * 0.5) * radius * 0.22
-			_canvas.draw_line(mark + d * 0.4, mark + d * 1.6, _person_lit(Color8(220, 20, 20)), maxf(_px(1.0), radius * 0.1))
-
-
 ## Relaxed beach poses and swimming strokes; the server decides land versus water.
-func _beach_person(c: Vector2, h: Vector2, side: Vector2, radius: float, clothing: Color, swimming: bool, time: float) -> void:
-	var skin := _person_lit(RS.PED_HEAD)
-	if not swimming:
-		_canvas.draw_set_transform(c, h.angle())
-		_canvas.draw_rect(Rect2(Vector2(-1.9, -0.9) * radius, Vector2(3.8, 1.8) * radius), _person_lit(clothing.lightened(0.3)))
-		_canvas.draw_rect(Rect2(Vector2(-1.9, -0.9) * radius, Vector2(3.8, 1.8) * radius), _person_lit(Color.WHITE), false, _px(1))
-		_canvas.draw_set_transform(Vector2.ZERO)
-		_canvas.draw_line(c - h * radius * 0.5, c + h * radius * 0.65, skin, radius * 0.7)
-		for sign_side: float in [-1.0, 1.0]:
-			_canvas.draw_line(c - h * radius * 0.45, c - h * radius * 1.5 + side * radius * 0.3 * sign_side, skin, radius * 0.22)
-			_canvas.draw_line(c + h * radius * 0.4, c + side * radius * 0.85 * sign_side, skin, radius * 0.2)
-		_rotated_ellipse(c - h * radius * 0.35, h, radius * 0.35, radius * 0.4, clothing)
-	else:
-		_swimmer(c, h, side, radius, clothing, time + _clock)
-		return
-	var head := c + h * radius * 0.95
-	_circle(_canvas, head, radius * 0.43, _person_lit(RS.PED_HAIR))
-	_circle(_canvas, head, radius * 0.32, skin)
-
-
-func _swimmer(c: Vector2, h: Vector2, side: Vector2, radius: float, clothing: Color, time: float) -> void:
-	var skin := _person_lit(RS.PED_HEAD)
-	var submerged := Color(skin, 0.4)
-	for sign_side: float in [-1.0, 1.0]:
-		var wake := PackedVector2Array()
-		for i in 7:
-			var t := float(i) / 6.0
-			wake.append(c - h * radius * (0.6 + t * 1.4) + side * radius * sign_side * (0.5 + t * 0.55))
-		_canvas.draw_polyline(wake, _person_lit(Color(0.85, 0.95, 1.0, 0.35)), _px(0.8))
-		var kick := sin(time * 7.0 + sign_side * PI * 0.5)
-		_canvas.draw_line(c - h * radius * .65 + side * radius * .18 * sign_side,
-			c - h * radius * (1.8 + kick * .15) + side * radius * .25 * sign_side, submerged, radius * .22)
-	_rotated_ellipse(c - h * radius * .1, h, radius * .8, radius * .38, RS.PED_HEAD)
-	_rotated_ellipse(c - h * radius * .65, h, radius * .35, radius * .4, clothing)
-	for sign_side: float in [-1.0, 1.0]:
-		var stroke := sin(time * 4.0 + sign_side * PI * 0.5)
-		var shoulder := c + h * radius * .35 + side * radius * .3 * sign_side
-		var elbow := shoulder + side * radius * .65 * sign_side + h * radius * stroke * .35
-		var hand := elbow + h * radius * stroke * .9 - side * radius * .25 * sign_side
-		_canvas.draw_polyline(PackedVector2Array([shoulder, elbow, hand]), skin, radius * .25)
-	var head := c + h * radius * .9
-	_circle(_canvas, head, radius * .4, _person_lit(RS.PED_HAIR))
-	_circle(_canvas, head + h * radius * .06, radius * .3, skin)
-
-
 ## Golf clubs follow the server's club choice and swing progress.
-func _golf_club(c: Vector2, h: Vector2, side: Vector2, radius: float, golf: Dictionary) -> void:
-	var putting: bool = golf.get("club", "") == "putter"
-	var swing: float = float(golf.get("swing", 0.0))
-	var angle := (1.0 - swing) * (0.35 if putting else 1.5) if golf.get("phase", "") == "swing" else 0.0
-	var hand := c + side * radius * 0.45
-	var head := hand + h.rotated(angle) * (0.8 if putting else 1.05)
-	if golf.get("phase", "") == "walk":
-		hand = c + side * radius * 0.95
-		head = hand + Vector2(0, 0.85)
-	_canvas.draw_line(hand, head, _person_lit(Color8(195, 200, 205)), maxf(_px(1.2), 0.05))
-	_circle(_canvas, hand, maxf(_px(1.4), radius * 0.18), _person_lit(RS.PED_HEAD))
-	if putting:
-		_canvas.draw_line(head - side * 0.16, head + side * 0.16, _person_lit(STICK_BLADE), maxf(_px(2.0), 0.09))
-	else:
-		_circle(_canvas, head, maxf(_px(2.0), 0.13 if golf.get("club", "") == "driver" else 0.08), _person_lit(STICK_BLADE))
-
-
 ## The ball and its ground shadow remain visible when the golfer is off screen.
-func _golf_ball(row: Array) -> void:
-	var ground: Vector2 = row[0]
-	var pin: Vector2 = row[2]
-	_lit_tint = vehicle_light(light_level * float(light_at.call(pin)), ambient)
-	if view_rect.has_point(pin):
-		_circle(_canvas, pin, maxf(_px(2.0), 0.11), _person_lit(STICK_BLADE))
-		var top := pin - Vector2(0, 1.6)
-		_canvas.draw_line(pin, top, _person_lit(Color.WHITE), maxf(_px(1.0), 0.04))
-		_canvas.draw_set_transform(top)
-		_canvas.draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(0.65, 0.2), Vector2(0, 0.45)]), _person_lit(Color8(225, 45, 40)))
-		_canvas.draw_set_transform(Vector2.ZERO)
-	if row[3]:
-		return
-	var at := ground - Vector2(0, float(row[1]) * 0.35)
-	if view_rect.has_point(ground) or view_rect.has_point(at):
-		_lit_tint = vehicle_light(light_level * float(light_at.call(ground)), ambient)
-		_circle(_canvas, ground, maxf(_px(1.8), 0.07), RS.PED_SHADOW)
-		_circle(_canvas, at, maxf(_px(2.2), 0.045) + _px(0.6), _person_lit(STICK_BLADE))
-		_circle(_canvas, at, maxf(_px(2.2), 0.045), _person_lit(SOCCER_BALL))
-
-
 ## A non-colliding owned dog and its leash, batched with its pedestrian.
-func _dog(owner: Vector2, at: Vector2, heading: float, dog: Dictionary) -> void:
-	var sizes := {"small": 0.28, "medium": 0.38, "large": 0.50}
-	var radius: float = sizes.get(str(dog.get("size", "medium")), 0.38)
-	var h := Vector2(cos(heading), -sin(heading))
-	var side := Vector2(-h.y, h.x)
-	var body := _rgb(dog.get("color", [120, 90, 60]))
-	_canvas.draw_line(owner + side * 0.22, at - h * radius * 0.15, _person_lit(Color8(48, 38, 32)), maxf(_px(1.2), 0.06))
-	_ellipse(at + Vector2(0, radius * 0.35), radius * 0.85, radius * 0.38, RS.PED_SHADOW)
-	_ellipse(at, radius * 0.72, radius, body)
-	var head := at + h * radius * (0.78 if dog.get("sniffing", false) else 1.02)
-	_circle(_canvas, head, radius * 0.58, _person_lit(body.lightened(0.06)))
-	var ear := PackedColorArray([_person_lit(body.darkened(0.25))])
-	for s: float in [1.0, -1.0]:  # draw_primitive: a few-cm triangle needs no triangulation (which rejected it)
-		_canvas.draw_primitive(PackedVector2Array([head + side * radius * 0.42 * s,
-			head - h * radius * 0.48 + side * radius * 0.62 * s, head - h * radius * 0.22 + side * radius * 0.18 * s]), ear, PackedVector2Array())
-	_canvas.draw_line(at - h * radius * 0.75, at - h * radius * 1.35 + side * radius * 0.35,
-		_person_lit(body.darkened(0.12)), maxf(_px(1.5), radius * 0.24))
-
-
 ## An ice hockey player's stick: from the right hand forward to the blade on
 ## the ice; a hit (state stick_swing, seconds left) sweeps it through.
 const STICK_SWING_S := 0.3  # ice_hockey.py STICK_SWING_S
@@ -1831,39 +1197,8 @@ const GOALIE_PADS := Color8(236, 236, 230)
 const SOCCER_BALL := Color8(250, 250, 250)
 
 
-func _hockey_stick(c: Vector2, h: Vector2, side: Vector2, radius: float, swing: float, goalie := false) -> void:
-	var hand := c + side * radius * 0.55 + h * radius * 0.2
-	var reach := (h * 1.7 + side * 0.5).normalized() * radius * 2.4
-	if swing > 0.0:  # the follow-through: swept across, back to rest as the swing ends
-		reach = reach.rotated(-1.2 * swing / STICK_SWING_S)
-	var blade_root := hand + reach
-	_canvas.draw_line(hand, blade_root, _person_lit(STICK_SHAFT), maxf(_px(1.0), radius * 0.12))
-	# A goalie's stick has the wide paddle and blade.
-	_canvas.draw_line(blade_root, blade_root - side * radius * (0.8 if goalie else 0.55), _person_lit(STICK_BLADE), maxf(_px(1.5), radius * (0.3 if goalie else 0.18)))
-
-
 ## Pucks on the rinks (state "pucks"): small and black, where the
 ## simulation slid them (moved on toward the next state's spot).
-func _pucks(a: Dictionary, b: Dictionary, t: float) -> void:
-	if _canvas == self:
-		_puck_frame = [a, b, t]
-		return
-	for key in ["pucks", "balls"]:  # hockey pucks black; soccer balls white, outlined
-		var now: Array = a.get(key, [])
-		var next: Array = b.get(key, [])
-		for i in now.size():
-			var p: Array = now[i]
-			var q: Array = next[i] if next.size() == now.size() else p
-			var at := MapMath.point(origin, lerpf(p[0], q[0], t), lerpf(p[1], q[1], t))
-			_lit_tint = vehicle_light(light_level * float(light_at.call(at)), ambient)
-			if key == "pucks":
-				_circle(_canvas, at, maxf(_px(2.5), 0.12), _person_lit(STICK_BLADE))
-			else:
-				var radius := maxf(_px(3.0), 0.11)
-				_circle(_canvas, at, radius + maxf(_px(0.7), 0.02), _person_lit(STICK_BLADE))
-				_circle(_canvas, at, radius, _person_lit(SOCCER_BALL))
-
-
 ## Where a marker `lift_m` metres above the layer point `at` (and `lift_px` more, in screen
 ## pixels) shows on screen through the live camera; Vector2.INF behind it. Bubbles, tags and bus
 ## numbers are screen-space world markers: over the world by design, culled behind the camera.
@@ -1932,42 +1267,6 @@ func _tag(at: Vector2, lift_m: float, lift_px: float, text: String, text_color: 
 
 
 ## A person's colour in the light they stand in (_lit_tint, set per person).
-func _person_lit(color: Color) -> Color:
-	return Color(color.r * _lit_tint.r, color.g * _lit_tint.g, color.b * _lit_tint.b, color.a)
-
-
-func _draw_people() -> void:
-	_canvas = _people
-	for row in _dog_rows:
-		_lit_tint = vehicle_light(light_level * float(light_at.call(row[1])), ambient)
-		_dog(row[0], row[1], row[2], row[3])
-	for row in _people_rows:
-		_lit_tint = vehicle_light(light_level * float(light_at.call(row[0])), ambient)
-		_pedestrian(row[0], row[1], row[2], row[3])
-	for at in elves:  # standing, facing the camera (screen down)
-		_lit_tint = vehicle_light(light_level * float(light_at.call(at)), ambient)
-		_pedestrian(at, -PI / 2.0, {"costume": "elf", "radius_m": ELF_RADIUS_M, "animation_state": "standing", "color": [190, 30, 35]}, 0.0)
-	elves = PackedVector2Array()  # used once: the holiday layer hands the peeking ones over every frame
-	if not _puck_frame.is_empty():
-		_pucks(_puck_frame[0], _puck_frame[1], _puck_frame[2])
-	for row in _golf_rows:
-		_golf_ball(row)
-	for ball in _tennis_balls:
-		var ground := Vector2(ball.x, ball.y)
-		_lit_tint = vehicle_light(light_level * float(light_at.call(ground)), ambient)
-		_circle(_canvas, ground, maxf(_px(1.5), .08), RS.PED_SHADOW)
-		_circle(_canvas, ground - Vector2(0, ball.z * .7), maxf(_px(2), .09), _person_lit(Color8(220, 245, 65)))
-	for ball in _beach_balls:
-		var ground := Vector2(ball.x, ball.y)
-		_lit_tint = vehicle_light(light_level * float(light_at.call(ground)), ambient)
-		var at := ground - Vector2(0, ball.z * ball.w)
-		_circle(_canvas, ground, maxf(_px(2), 0.12), RS.PED_SHADOW)
-		_circle(_canvas, at, maxf(_px(3), 0.17), _person_lit(Color8(250, 215, 60)))
-		_canvas.draw_arc(at, maxf(_px(2), 0.12), 0, PI, 8, _person_lit(Color8(230, 80, 55)), maxf(_px(1.2), 0.05))
-	_lit_tint = Color.WHITE
-	_canvas = self
-
-
 func _rgb(values: Array) -> Color:
 	return Color8(int(values[0]), int(values[1]), int(values[2]))
 
@@ -1980,15 +1279,6 @@ func _rgb(values: Array) -> Color:
 ## ambient to daylight: dimmer at night, never lost in the dark.
 func _route(state: Dictionary) -> void:
 	_route_now = route_for(state)
-	_route_node.queue_redraw()
-
-
-func _draw_route() -> void:
-	if _route_now.size() < 2 or Buildings3D.opaque:  # the route ribbon is 3D (route_3d.gd) in every camera
-		return
-	var tint := route_tint(ambient)
-	_route_node.draw_polyline(_route_now, RS.ROUTE_EDGE * tint, maxf(_px(5.0), 0.8))
-	_route_node.draw_polyline(_route_now, RS.ROUTE * tint, maxf(_px(2.0), 0.45))
 
 
 static func route_tint(ambient_color: Color) -> Color:
@@ -2041,6 +1331,7 @@ static func route_layer_values(source) -> PackedInt32Array:
 
 
 func _target(state: Dictionary) -> void:
+	var surface := not underground and int(state.get("player", {}).get("map_level", 0)) >= 0
 	var target := current_target(state)
 	if target.is_empty():
 		return
@@ -2048,17 +1339,12 @@ func _target(state: Dictionary) -> void:
 	var at := MapMath.point(origin, target["x"], target["y"])
 	if view_rect.grow(-CULL_MARGIN_M).has_point(at):
 		var radius := maxf(_px(8.0), target.get("radius_m", 10.0))
-		if _marks != null:  # flat on the ground in the shared world: bridges and roofs hide it
+		if _marks != null and surface:  # surface fare geometry stays on its map level
 			var ground := _g(at, 0.07)
 			_marks.disc(ground, maxf(radius, 1.0), Color(main_color, 70.0 / 255.0), 32)
 			_marks.ring(ground + Vector3.UP * 0.01, maxf(radius, 1.0), 0.3, main_color, 48)
 			_marks.disc(ground + Vector3.UP * 0.02, 0.9, main_color, 16)
 			_marks.ring(ground + Vector3.UP * 0.03, 0.9, 0.2, RS.OUTLINE, 16)
-		else:
-			_circle(self, at, radius, Color(main_color, 70.0 / 255.0))
-			draw_arc(at, radius, 0.0, TAU, 48, main_color, _px(2.0))
-			_circle(self, at, _px(7.0), main_color)
-			draw_arc(at, _px(7.0), 0.0, TAU, 24, RS.OUTLINE, _px(2.0))
 		_tag(at, 2.5, 14.0, "[%s] %s" % [T.text("pickup", language) if target["is_pickup"] else T.text("destination", language), target.get("address", "")],
 			Color.WHITE, main_color)
 	var passenger: Dictionary = state["taxi"]["current_passenger"]
@@ -2069,16 +1355,12 @@ func _target(state: Dictionary) -> void:
 			var ped: Array = member["ped"]
 			var c := MapMath.point(origin, ped[0], ped[1])
 			var radius := maxf(_px(4.0), 0.5)
-			if _marks != null:
+			if _marks != null and surface:
 				var ground := _g(c, 0.07)
 				_marks.disc(ground, 0.9, RS.OUTLINE, 16)
 				_marks.disc(ground + Vector3.UP * 0.01, 0.7, RS.CUSTOMER_COLOR, 16)
 				var nose := _forward(ped[2]) * 0.55
 				_marks.disc(ground + Vector3(nose.x, 0.02, nose.y), 0.22, Color.WHITE, 8)
-			else:
-				_circle(self, c, radius + _px(2.0), RS.OUTLINE)
-				_circle(self, c, radius, RS.CUSTOMER_COLOR)
-				_circle(self, c + _forward(ped[2]) * radius * 0.9, maxf(_px(1.0), radius * 0.45), Color.WHITE)
 			_tag(c, 2.2, 12.0, passenger_tag(member, language),
 				Color8(255, 230, 80))
 
@@ -2087,8 +1369,8 @@ static func passenger_tag(member: Dictionary, lang: String) -> String:
 	return "[%s] %s" % [T.text("to_taxi", lang) if member.get("is_walking_to_car", false) else T.text("pickup", lang), member.get("name", "")]
 
 
-func _draw() -> void:
-	if _frame.is_empty():
+func _refresh_entities() -> void:
+	if _frame.is_empty() or Buildings3D.current == null:
 		return
 	var started := Time.get_ticks_usec()
 	var a: Dictionary = _frame["a"]
@@ -2100,25 +1382,18 @@ func _draw() -> void:
 	pose_log.clear()
 	counters["pose_lookups"] = 0  # this frame's body_pose wheel lookups, and the bodies posed
 	counters["bodies_posed"] = 0
-	_lamp_polys.clear()
+	_trains_drawn = 0
 	_people_rows.clear()
 	_dog_rows.clear()
 	_golf_rows.clear()
 	_tennis_balls.clear()
 	_beach_balls.clear()
-	_puck_frame = []
 	_overlays.clear()
-	_marks = Buildings3D.current.fx("entity_marks") if Buildings3D.opaque and Buildings3D.current != null else null
+	_marks = Buildings3D.current.fx("entity_marks") if Buildings3D.current != null else null
 	if _marks != null:
 		_marks.clear()
-	_car_shapes.clear()
 	if Buildings3D.current != null:
 		Buildings3D.current.begin_cars()
-	_under_shapes.clear()
-	_under_lamps.clear()
-	glow_points.clear()
-	glow_colors.clear()
-	glow_triangles.clear()
 	if not underground:
 		_live_roadworks(a.get("live_roadworks", []))
 		for point in a.get("vomit_puddles", []):
@@ -2134,9 +1409,6 @@ func _draw() -> void:
 						var along := Vector2.from_angle(-float(print_point[2])) * 0.14
 						_marks.line(_g(at - along, 0.06), _g(at + along, 0.06), 0.12, Color8(95, 104, 55, 210))
 						continue
-					draw_set_transform(at, -float(print_point[2]), Vector2(maxf(_px(1.5), 0.14), maxf(_px(1.0), 0.06)))
-					_circle(self, Vector2.ZERO, 1.0, Color8(95, 104, 55, 210))
-					draw_set_transform(Vector2.ZERO)
 
 	if not underground:
 		var later_protests := _by_id(b.get("protests", []))
@@ -2164,11 +1436,6 @@ func _draw() -> void:
 					board + Vector3(across.x, 1.3, across.y), board - Vector3(across.x, -1.3, across.y), Color8(245, 213, 70))
 				var normal := _forward(float(group["heading"]))
 				_world_text("banner_%s" % group["id"], "ILOKAPINA", board + Vector3(normal.x * 0.02, 0.65, normal.y * 0.02), atan2(normal.x, normal.y), 0.012, Color8(30, 30, 30))
-			elif view_rect.has_point(banner):
-				_canvas.draw_rect(Rect2(banner + Vector2(-3.5, -3.0), Vector2(7, 1.3)), Color8(245, 213, 70))
-				_canvas.draw_set_transform(banner + Vector2(-3.3, -2.0), 0.0, Vector2.ONE * 0.08)
-				_canvas.draw_string(ThemeDB.fallback_font, Vector2.ZERO, "ILOKAPINA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color8(30, 30, 30))
-				_canvas.draw_set_transform(Vector2.ZERO)
 	var later_peds := _by_id(b.get("pedestrians", []))
 	for ped in ([] if underground else a.get("pedestrians", [])):  # below ground: the surface world isn't shown
 		var next: Dictionary = later_peds.get(ped["id"], ped)
@@ -2206,8 +1473,6 @@ func _draw() -> void:
 			count += 1
 		_pedestrian(c, p.z, ped, lerpf(ped.get("animation_time", 0.0), next.get("animation_time", 0.0), t))
 		count += 1
-	if not underground:
-		_pucks(a, b, t)
 	var later_npc_rows := _by_id(b.get("npcs", []))
 	for npc in a.get("npcs", []):  # NPC drivers out of their car are drawn as pedestrians
 		if underground or not npc.get("is_on_foot", false):
@@ -2233,10 +1498,11 @@ func _draw() -> void:
 	var taxi_at := Vector2(taxi.x, taxi.y)
 	var taxi_length: float = player.get("length_m", 4.4)
 	var road: Dictionary = a.get("road", {}) if typeof(a.get("road")) == TYPE_DICTIONARY else {}
-	var taxi_under: bool = not road.get("bridge", false) and covered.call(taxi_at, int(road.get("layer", 0)))
+	var taxi_map_level := int(player.get("map_level", 0))
+	var taxi_under: bool = taxi_map_level == 0 and not road.get("bridge", false) and covered.call(taxi_at, int(road.get("layer", 0)))
 	if player.get("engine_on", false) and not taxi_under:
 		_exhaust = lerpf(_exhaust, float(player.get("throttle", 0.0)), 0.15)  # eased: no flicker per snapshot
-		_smoke(taxi_at, taxi.z, taxi_length, _clock, true, _exhaust)
+		_smoke(taxi_at, taxi.z, taxi_length, _clock, true, _exhaust, taxi_presentation_layer(a))
 	taxi_sign_on = taxi_sign_lit(a.get("taxi", {}))
 	_player_speed = absf(float(player.get("speed", 0.0)))
 	var later: Dictionary = b.get("player", player)
@@ -2244,12 +1510,12 @@ func _draw() -> void:
 	_driven = true
 	_vehicle(taxi_at, taxi.z, taxi_length, player.get("width_m", 1.8), RS.TAXI_BODY, "car", true,
 		player.get("engine_on", false), player.get("braking", false), is_reversing(player.get("speed", 0.0)), "", 0.0, false, taxi_under,
-		taxi_layer(a))
+		taxi_presentation_layer(a))
 	_driven = false
 	taxi_sign_on = false
 	var smoke_timer: float = a.get("taxi", {}).get("taxi_smoke_timer", 0.0)
 	if smoke_timer > 0.0:
-		_smoke(taxi_at, taxi.z, taxi_length, 5.0 - smoke_timer)
+		_smoke(taxi_at, taxi.z, taxi_length, 5.0 - smoke_timer, false, 1.0, taxi_presentation_layer(a))
 	var shout := shout_for(a)
 	if not shout.is_empty():  # the rage shout above the taxi, before the NPCs
 		_bubble(taxi_at, 0.7 * taxi_length, 6.0, shout[0], RS.SHOUT, RS.SHOUT_BORDER, shout[1])
@@ -2277,14 +1543,14 @@ func _draw() -> void:
 			_bus_number(c, p.z, str(npc["bus_line"]))
 		var crashed: float = npc.get("crashed_timer", 0.0)
 		if crashed > 0.0:
-			_smoke(c, p.z, npc["length_m"], crashed if is_finite(crashed) else _clock)
+			_smoke(c, p.z, npc["length_m"], crashed if is_finite(crashed) else _clock, false, 1.0, int(npc.get("layer", 0)))
 		var cursing: float = npc.get("curse_timer", 0.0)
 		if cursing > 0.0:  # bumped by the taxi: the driver's curse, like a pedestrian's
 			_bubble(c, float(npc["length_m"]) * 0.5, 6.0, str(npc.get("curse_text", "@#*!%")),
 				RS.CURSE_TEXT, RS.CURSE_BORDER, 1.0 if cursing >= 0.5 else cursing / 0.5)
 		count += 1
 	if Buildings3D.current != null:
-		if Buildings3D.opaque and not underground:
+		if not underground:
 			_trains_3d(a, b, t)
 			_people_3d()
 			_props_3d(a, b, t)
@@ -2301,49 +1567,15 @@ func _draw() -> void:
 		_drop_unseen_texts()
 
 	drawn_entities = count + _trains_drawn
-	_people.queue_redraw()
 	_overlay.queue_redraw()
-	_cars.queue_redraw()
-	_cars_under.queue_redraw()
-	_lamps.queue_redraw()  # this frame's lamps and halos, collected above
-	_glow.queue_redraw()
 	interp_usec = Time.get_ticks_usec() - started
 	preload("res://perf.gd").add("entities_draw", interp_usec)
 
 
 ## Trains, last (after the bridge rails),
 ## from the same sample as everything else.
-func _draw_trains() -> void:
-	_trains_drawn = 0
-	_draw_train_cars(_trains, false)
-
-
 ## Ferries, under the vehicles they carry.
-func _draw_ferries() -> void:
-	_draw_train_cars(_ferries, true)
-
-
-func _draw_train_cars(node: Node2D, ferries: bool) -> void:
-	if _frame.is_empty() or underground or Buildings3D.opaque:  # --outdoor-3d: _trains_3d, in the body pool's frame
-		return
-	var a: Dictionary = _frame["a"]
-	var b: Dictionary = _frame["b"]
-	var t: float = _frame["t"]
-	var later_trains := _by_id(b.get("trains", []))
-	for train in a.get("trains", []):
-		var next: Dictionary = later_trains.get(train["id"], train)
-		var same_cars: bool = next["cars"].size() == train["cars"].size()
-		for i in train["cars"].size():
-			var car: Array = train["cars"][i]
-			var to: Array = next["cars"][i] if same_cars else car
-			var c := MapMath.point(origin, lerpf(car[0], to[0], t), lerpf(car[1], to[1], t))
-			if (str(car[4]) == "ferry") != ferries or not view_rect.grow(float(car[3])).has_point(c):
-				continue
-			_train_car(c, lerp_angle(car[2], to[2], t), car[3], str(car[4]), node)
-		_trains_drawn += 0 if ferries else 1
-
-
-## Step 6 (--outdoor-3d): every train and tram car in view as a 3D car, up on a rail deck where it crosses one.
+## Every train and tram car in view, up on a rail deck where it crosses one.
 func _trains_3d(a: Dictionary, b: Dictionary, t: float) -> void:
 	var later_trains := _by_id(b.get("trains", []))
 	for train in a.get("trains", []):
@@ -2372,20 +1604,16 @@ func _trains_3d(a: Dictionary, b: Dictionary, t: float) -> void:
 
 
 var rail_height := func(_at: Vector2, _ferry := false) -> float: return 0.0  # map_layer.rail_height (main.gd): the rails or water surface, up on a rail deck
-var wildlife: Node = null  # main.gd's WildlifeLayer: its larger animals are 3D with --outdoor-3d
+var wildlife: Node = null  # main.gd's WildlifeLayer
 
 
-## Step 6 (--outdoor-3d): this frame's people (posed by their animation
-## state), dogs, holiday elves and the larger wild animals as 3D bodies;
-## their 2D drawing (_draw_people, wildlife) is left out.
 ## docs/specs/male-facial-hair-and-arm-fix.md: a man's facial hair 0-5 by id (/ 8: apart from the clothing variant); others 0.
 static func beard_style(ped: Dictionary) -> int:
 	var gender := str(ped.get("resident", {}).get("gender", "")) if ped.get("resident") is Dictionary else ""
 	return (absi(hash(ped.get("id", ped.get("color", [])))) / 8) % 6 if gender in ["male", "man", "m"] and ped.get("costume", "") == "" else 0
 
 
-## The game balls, pucks and the golf pin and ball as small solids in the shared world (their
-## canvas drawing, _draw_people, is left out): a shadow on the ground, the ball above it.
+## Balls, pucks and the golf pin as small solids in the shared world.
 func _props_3d(a: Dictionary, b: Dictionary, t: float) -> void:
 	if _marks == null:
 		return
@@ -2423,7 +1651,6 @@ func _props_3d(a: Dictionary, b: Dictionary, t: float) -> void:
 	_tennis_balls.clear()
 	_beach_balls.clear()
 	_golf_rows.clear()
-	_puck_frame = []
 
 
 ## What a figure holds or shows beyond its body, as strips in the shared world (the 3D person
@@ -2568,6 +1795,8 @@ static func booked_arrow_at(a: Dictionary, b: Dictionary, t: float, later_peds: 
 ## The booked passenger's arrow: a downward arrow over
 ## the booked passenger, sized in screen pixels.
 func _booked_arrow(a: Dictionary, b: Dictionary, t: float, later_peds: Dictionary) -> void:
+	if underground or int(a.get("player", {}).get("map_level", 0)) < 0:
+		return
 	var at := booked_arrow_at(a, b, t, later_peds, origin)
 	if at == Vector2.INF or not view_rect.has_point(at):
 		return
@@ -2579,39 +1808,6 @@ func _booked_arrow(a: Dictionary, b: Dictionary, t: float, later_peds: Dictionar
 			var q := Vector3(cos(TAU * (i + 1) / 8.0), 0.0, sin(TAU * (i + 1) / 8.0)) * 0.45
 			_marks.tri(tip, tip + Vector3.UP * 0.9 + p, tip + Vector3.UP * 0.9 + q, RS.BOOKED_CUSTOMER)
 		return
-	var tip := at - Vector2(0, radius * 1.8)
-	var size := maxf(_px(8.0), radius * 1.4)
-	var arrow := PackedVector2Array([tip, tip + Vector2(-size, -size * 1.3), tip + Vector2(size, -size * 1.3)])
-	_poly(arrow, RS.BOOKED_CUSTOMER, RS.OUTLINE, _px(2.0))
-
-
 ## One train vehicle: body in its profile
 ## colour, a white cab front on a locomotive, a white stripe along a
 ## restaurant car, a dark roof line.
-func _train_car(c: Vector2, heading: float, length: float, profile: String, node: CanvasItem = self) -> void:
-	var style: Array = RS.TRAIN_PROFILES.get(profile, RS.TRAIN_PROFILES["standard"])
-	var f := _forward(heading)
-	var r := _right(heading)
-	var hl := length / 2.0
-	var hw := RS.train_width(profile) / 2.0
-	var body := _rect(c, f, r, hl, -hl, hw)
-	if not drawable(body):  # a car of no length or a bad heading
-		return
-	node.draw_colored_polygon(body, style[0])
-	if profile == "ferry":
-		node.draw_colored_polygon(_rect(c, f, r, hl - 0.6, -hl + 0.6, hw - 1.0), style[1])
-		for x: float in [-hl + 2.0, hl - 2.0]:
-			for y: float in [-hw + 0.8, hw - 0.8]:
-				node.draw_colored_polygon(_rect(c + f * x + r * y, f, r, 1.3, -1.3, 0.8), style[0])
-		node.draw_colored_polygon(_rect(c + r * (hw - 1.2), f, r, 3.5, -3.5, 0.8), style[0])
-		node.draw_colored_polygon(_rect(c + r * (hw - 1.2), f, r, 2.9, -2.9, 0.5), Color8(37, 62, 72))
-		for x: float in [-hl * 0.55, 0.0, hl * 0.55]:
-			node.draw_colored_polygon(_rect(c + f * x, f, r, 1.4, -1.4, 0.06), Color8(228, 226, 196))
-		return
-	if style[1] != null and profile == "locomotive":
-		node.draw_colored_polygon(_rect(c, f, r, hl, hl - 3.0, hw), style[1])
-	elif style[1] != null:
-		node.draw_colored_polygon(_rect(c, f, r, hl - 1.0, -hl + 1.0, 0.5), style[1])
-	var closed := body.duplicate()
-	closed.append(body[0])
-	node.draw_polyline(closed, RS.TRAIN_ROOF_LINE, _px(1.0))

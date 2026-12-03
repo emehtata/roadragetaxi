@@ -352,6 +352,9 @@ class SimulationServer:
         if pose:  # visual tests: in the taxi at an exact spot (the player boards below)
             self.car.x, self.car.y, self.car.heading = (float(v) for v in pose.split(","))
             self.car.speed = 0.0
+            from .cli import apply_test_map_level
+            apply_test_map_level(args, self.car, [*self.world.ways, *getattr(self.world, "level_ways", ())],
+                                 self.world.level_transitions)
         # Moving traffic from the start, at the start time's demand (populate_initial only parks cars).
         from ..npc import NPCState
         w = self.world

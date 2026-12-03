@@ -33,7 +33,8 @@ func test_fit_heading_and_contacts()->void:
 				var local:=actual[i];local.y-=B3.ground_height(grid,Vector2(local.x,local.z));local-=Vector3(at.x,0,at.y);local=Basis(Vector3.UP,-angle)*local
 				check(local.distance_to(source[i])<0.002,"heading and terrain retain source proportions")
 func test_mixed_chunk_lifecycle_and_controls()->void:
-	var flags:=[Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async];Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map:=Map.new();root.add_child(map)
 	var row:={"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[20.0,20.0,"picnic_table",0.73],[40.0,40.0,"level_crossing",0.73],[65.0,20.0,"picnic_table",0.0],[70.0,60.0,"seesaw",0.0]]};var first:=[]
 	for action in ["add","replace","reload"]:
@@ -47,7 +48,7 @@ func test_mixed_chunk_lifecycle_and_controls()->void:
 		check(count==(5544*2+10940)*3,"mixed exact geometry retained")
 		if action=="add":first=geometry
 		else:check(first==geometry,"replace/reload stable")
-	map.free();Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	map.free();Chunk.build_async=was_async
 	for kind in ["bicycle_parking","level_crossing","level_crossing_barrier"]:
 		var out:={"deck":PackedVector3Array(),"deck_colors":PackedColorArray()};B3.props(out,[[Vector2.ZERO,0.0,kind]])
 		check(not out.deck.is_empty() and faces(out).is_empty(),"unsuitable kit retains corrected procedural kind")

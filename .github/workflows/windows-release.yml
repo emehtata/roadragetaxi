@@ -196,6 +196,8 @@ jobs:
           if (-not ((Get-Content $log -Raw) -match 'view: outdoor_3d=true renderer=forward_plus driver=vulkan')) {
             throw "installed game does not start in the 3D view with Forward+/Vulkan: $((Get-Content $log -Raw))"
           }
+          & tools/windows_offline_smoke.ps1 -InstallPath $install
+          if ($LASTEXITCODE -ne 0) { throw "installed offline server connection smoke failed" }
 
       - name: Upload the builds
         uses: actions/upload-artifact@v4

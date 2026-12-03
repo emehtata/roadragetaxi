@@ -45,8 +45,8 @@ func test_camping_fit_heading_and_contacts() -> void:
 				low=minf(low,local.y)
 			check(absf(low)<0.002,"ground contacts retained on sloped terrain")
 func test_camping_mixed_chunk_lifecycle() -> void:
-	var flags:=[Chunk.buildings_3d,Chunk.outdoor_3d,Chunk.build_async]
-	Chunk.buildings_3d=true;Chunk.outdoor_3d=true;Chunk.build_async=false
+	var was_async := Chunk.build_async
+	Chunk.build_async=false
 	var map:=Map.new();root.add_child(map)
 	var message:={"chunk_id":"0_0","bounds":[0,0,100,100],"scenery_objects":[[30.0,30.0,"caravan_with_car",0.0],[45.0,30.0,"caravan",0.73],[60.0,30.0,"camper_van",0.0,6.4],[75.0,30.0,"tent",0.0],[20.0,50.0,"seesaw",0.0],[50.0,65.0,"caravan_with_car",0.3]]}
 	var first:=[]
@@ -62,7 +62,7 @@ func test_camping_mixed_chunk_lifecycle() -> void:
 		check(count==(2*38695+19387+45436+14428+10940)*3,"mixed/repeated camping and playground geometry retained exactly")
 		if action=="add":first=geometry
 		else:check(first==geometry,"replace/reload retain exact source geometry")
-	map.free();Chunk.buildings_3d=flags[0];Chunk.outdoor_3d=flags[1];Chunk.build_async=flags[2]
+	map.free();Chunk.build_async=was_async
 func test_camping_source_credits_and_controls() -> void:
 	var camper:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/static_camper.json"))
 	check(FileAccess.get_sha256("res://assets/vehicles/camper_van.glb")==camper.sha256,"reused camper GLB unchanged")

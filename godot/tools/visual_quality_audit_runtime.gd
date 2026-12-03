@@ -12,7 +12,6 @@ var lod: Array = []
 var indoor: CanvasLayer
 var current_home: Dictionary
 var current_plan: Dictionary
-var legacy_materials: Dictionary
 
 func flush() -> void:
 	var file := FileAccess.open(output.path_join(fixture.get('runtime_result_file','results.json')), FileAccess.WRITE)
@@ -48,8 +47,7 @@ func mesh_levels(node: Node3D) -> Array:
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	fixture = JSON.parse_string(FileAccess.get_file_as_string(args[0])); output=args[1]
-	for key: String in B3._shared:legacy_materials[key]=B3._shared[key].duplicate(true)
-	B3.use_shaded(); root.size=Vector2i(640,480)
+	root.size=Vector2i(640,480)
 	viewport=SubViewport.new(); viewport.size=Vector2i(640,480); viewport.own_world_3d=true
 	viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS; root.add_child(viewport)
 	camera=Camera3D.new(); camera.fov=60; camera.near=.05; camera.far=4000; viewport.add_child(camera); camera.current=true
@@ -58,7 +56,6 @@ func run() -> void:
 	sun=DirectionalLight3D.new(); sun.rotation_degrees=Vector3(-45,25,0); viewport.add_child(sun)
 	var stages: Array=fixture.get('runtime_stages',['lod','effects','rooms','ui'])
 	if stages.has('lod'):await inspect_lod()
-	if stages.has('legacy'):await inspect_legacy()
 	if stages.has('effects'):await inspect_effects()
 	viewport.free(); viewport=null
 	if stages.has('rooms'):await inspect_rooms()
@@ -136,26 +133,6 @@ func inspect_lod() -> void:
 			entry['samples'].append({'distance_m':metres,'keys':helper._car_meshes.keys()+helper._animal_batches.keys(),'surfaces':mesh_levels(body)})
 			helper.route_3d.free();helper.free();body.free()
 		lod.append(entry)
-
-func inspect_legacy() -> void:
-	B3._shared=legacy_materials;B3.opaque=false
-	camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=6
-	var kinds: Array=['saloon','hatchback','estate','suv','pickup','sports','city_car','panel_van']
-	for row: Dictionary in fixture['assets']:
-		if row['mode']!='vehicle' or row['name']!=row['kind'] or not kinds.has(row['kind']):continue
-		var shape: Array=EL.VAN_SHAPE if row['kind']=='panel_van' else EL.CAR_SHAPES[kinds.find(row['kind'])]
-		var entry:={'asset':row['id'],'system':'legacy procedural car 35 m selector','samples':[]}
-		for metres in [34.9,35.1]:
-			var body:=Node3D.new();viewport.add_child(body)
-			var helper:=B3.new();helper._cars_root=body;helper.windshield_on=true;helper.windshield_at=Vector2(metres,0)
-			helper.car(Vector2.ZERO,0,row['length'],row['width'],Color8(175,85,48),shape,2,1)
-			helper.end_cars();await process_frame
-			var centre:=bounds(body).get_center();camera.position=centre+Vector3(5,2,5);camera.look_at(centre)
-			await take(row['id'],'legacy_car_detail_selector_%04.1fm' % metres,'runtime-lod',{'selector_distance_m':metres,'condition':'Actual non-opaque procedural car renderer and original fallback materials','camera_projection':'Orthographic enlarged diagnostic; actual selector receives view distance'})
-			entry['samples'].append({'distance_m':metres,'surfaces':mesh_levels(body)})
-			helper.route_3d.free();helper.free();body.free()
-		lod.append(entry)
-	B3.use_shaded()
 
 func xy() -> Vector2:
 	return Vector2(indoor.player.position.x,-indoor.player.position.z)

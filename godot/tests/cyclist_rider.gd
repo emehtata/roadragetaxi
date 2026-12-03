@@ -117,7 +117,6 @@ func test_hips_on_saddle_hands_on_bars() -> void:
 
 ## The rider is its own organic body next to the bike's, with the crank phase and look passed in.
 func test_rider_is_placed_with_the_bike() -> void:
-	B3.use_shaded()
 	var renderer := B3.new()
 	renderer._cars_root = Node3D.new()
 	root.add_child(renderer._cars_root)
