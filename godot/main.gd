@@ -166,6 +166,7 @@ var moon_grey := WorldEnvironment.new()  # desaturates the world (canvas layers 
 
 
 func _exit_tree() -> void:
+	Buildings3DScript.defer_builds = false
 	if Buildings3DScript.world_camera == camera:
 		Buildings3DScript.world_camera = null
 

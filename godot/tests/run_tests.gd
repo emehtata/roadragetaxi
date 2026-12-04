@@ -772,6 +772,7 @@ func test_credits() -> void:
 	hud.show_state({"data_source_notice": source_notice, "taxi": {}})
 	check(not hud._notice.visible, "the pbf fallback notice goes after its time and does not come back")
 	scene.free()
+	check(not B3.defer_builds, "freeing the main scene stops deferred person builds")
 
 
 func test_date_picker() -> void:
