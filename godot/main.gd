@@ -297,6 +297,7 @@ func _ready() -> void:
 			_bench_pre_draw = Time.get_ticks_usec()
 			Perf.add("phase_process_to_render", _bench_pre_draw - _last_frame_usec))
 		RenderingServer.frame_post_draw.connect(func(): Perf.add("phase_render", Time.get_ticks_usec() - _bench_pre_draw))
+	Buildings3DScript.defer_builds = _visual_test == null and not _selftest  # new person meshes build on workers (visual scenarios need them at once)
 	instruments.layout = hud_layout
 	_apply_graphics()
 	hud.layout = hud_layout

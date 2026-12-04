@@ -576,6 +576,9 @@ func instance_count() -> int:
 ## top. Each frame: begin_cars(), car() for each one drawn, end_cars().
 static var world_camera = null  # main.gd: the map camera's state (world_camera.gd)
 static var current = null  # the live 3D layer, for the entity layer
+static var defer_builds := false  # live play: new person looks build off the main thread (tests keep them synchronous)
+var _person_jobs := {}  # look key -> [job, worker task] of a person mesh being built
+var _built_this_frame := false
 static var _car_meshes := {}  # [body, shadow caster] meshes by look
 var _cars_root: Node3D
 var _car_nodes: Array = []  # pooled [body, caster] instances
@@ -935,6 +938,7 @@ static func vehicle_model_kind(kind: String, id) -> String:
 
 func begin_cars() -> void:
 	_cars_used = 0
+	_built_this_frame = false
 	for kind in _model_used:
 		_model_used[kind] = 0
 	_puffs_used = 0
@@ -1305,7 +1309,20 @@ func place_body(key: String, build: Callable, at: Vector2, heading: float, eleva
 	if not _car_meshes.has(key):
 		if _car_meshes.size() > 1024:  # ponytail: drop the whole cache, an LRU if colours ever vary per frame
 			_car_meshes.clear()
-		var arrays: Dictionary = build.call()
+		var arrays: Dictionary
+		if defer_builds and organic:  # a person: the arrays on a worker, the body shown once ready (one mesh upload a frame)
+			if not _person_jobs.has(key):
+				var job := [{}]
+				_person_jobs[key] = [job, WorkerThreadPool.add_task(func() -> void: job[0] = build.call())]
+			var task: int = _person_jobs[key][1]
+			if _built_this_frame or not WorkerThreadPool.is_task_completed(task):
+				return
+			WorkerThreadPool.wait_for_task_completion(task)
+			arrays = _person_jobs[key][0][0]
+			_person_jobs.erase(key)
+			_built_this_frame = true
+		else:
+			arrays = build.call()
 		_car_meshes[key] = [_mesh(arrays["verts"], arrays["colors"], arrays["roof_mask"], PackedVector2Array(), PackedFloat32Array(), arrays["part"], organic)]
 	if _cars_used == _car_nodes.size():
 		var body := _instance(_car_meshes[key][0], _shared.get("car", _shared["material"]), LAYER_BUILDINGS)
