@@ -4,8 +4,12 @@ description: Verifies an implemented spec - runs checks, compares behaviour to a
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
-Given a spec path: read it, `git diff`, then run
-`.venv/bin/python -m pytest -q -n auto` on the touched test files, then `make check`.
+Given a spec path: read it, `git diff`, then follow the spec's "Minimum test plan" section.
+Run only what it names: the changed tests and named scenarios, plus the regression guard it lists.
+Run `.venv/bin/python -m pytest -q -n auto` on the touched test files. Run `make check` and the full Godot suite,
+and all scenarios, only when the spec marks the change as large or cross-cutting. If the spec has no
+minimum test plan, ask for one in your report rather than running everything.
+Do not widen the scope on your own. Report big regressions only; mention a small unrelated failure in one line without blocking the verdict.
 For each acceptance criterion: PASS/FAIL + evidence (test name or output line).
 If Godot/UI files changed, say "NEEDS SCREENSHOT" (godot-shot skill).
 Reply ≤20 lines, first line `VERDICT: PASS` or `VERDICT: FAIL`.

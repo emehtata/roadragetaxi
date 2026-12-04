@@ -13,9 +13,19 @@ Write `docs/specs/<slug>.md`, max ~60 lines:
 - Files to change (path + what)
 - Behaviour / acceptance criteria (numbered, each testable)
 - Tests to add (file + test name + what fails without the fix)
+- Minimum test plan (see below)
 - Out of scope
 
 No code beyond signatures. Reply with only the spec path.
+
+## Minimum test plan
+
+Plan the smallest verification that proves the change. Name it in the spec so the tester runs only that:
+- Changed behaviour: the new or changed tests and the named scenarios for the touched area only. Do not ask for a full sweep.
+- Regression guard: name the one or two nearby tests or scenarios most likely to break from this change. Nothing else.
+- Full suite (`make check`, the Godot suite, every scenario) only when the change is large or cross-cutting: shared rendering, the protocol, the server simulation, the map loader, or more than about five files. Say why in the spec.
+- Visual evidence: one named scenario per changed view, inspected. Skip scenarios for unchanged categories.
+- A small, local change (one file, no shared code) gets its targeted tests and one screenshot, not a full regression run.
 
 ## Never finish without a report
 
