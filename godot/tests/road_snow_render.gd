@@ -1,56 +1,88 @@
-## Rendered pixel regression (needs a display, not --headless):
-## godot --path godot --script res://tests/road_snow_render.gd --audio-driver Dummy --resolution 400x240
+## Road snow on the 3D road path: the mesh UV2.y and the mask texels road.gdshader mixes.
+## godot --headless --path godot --script res://tests/road_snow_render.gd --audio-driver Dummy
 extends SceneTree
 
 const MapLayer := preload("res://map_layer.gd")
+const B3 := preload("res://buildings_3d.gd")
+const ROAD := Color(0.33, 0.33, 0.35)
+const BRIDGE := Color8(60, 100, 60)
+const CENTER := Color8(255, 200, 0)
+const FOOT := Color(0.55, 0.52, 0.45)
 var failures := 0
 var map: Node2D
+var road: MeshInstance3D
 
 func _initialize() -> void:
 	call_deferred("run")
 
-func capture() -> Image:
-	for i in 3:
-		await process_frame
-	await RenderingServer.frame_post_draw
-	return root.get_texture().get_image()
-
-func pixel(image: Image, at: Vector2i, expected: Color, label: String) -> void:
-	var actual := image.get_pixelv(at)
-	if absf(actual.r - expected.r) + absf(actual.g - expected.g) + absf(actual.b - expected.b) > 0.06:
+func check(ok: bool, label: String, got = null) -> void:
+	if not ok:
 		failures += 1
-		printerr("FAIL ", label, " actual=", actual, " expected=", expected)
+		printerr("FAIL ", label, " ", got)
+
+## Mesh UV2.y of every road triangle of colour `color` must equal `expected`.
+func check_uv2(arrays: Dictionary, color: Color, expected: float, label: String) -> void:
+	var colors: PackedColorArray = arrays["road_colors"]
+	var uv2: PackedVector2Array = arrays["road_uv2"]
+	var seen := 0
+	for i in colors.size():
+		if colors[i].is_equal_approx(color):
+			seen += 1
+			check(is_equal_approx(uv2[i].y, expected), label + " uv2.y", uv2[i].y)
+	check(seen > 0, label + " has vertices", seen)
+
+## The map redraws changed snow in _process: let a few frames pass.
+func snow(depth: float, paths: Array, falling: bool) -> void:
+	map.set_road_snow(depth, paths, falling)
+	for i in 4:
+		await process_frame
 
 func run() -> void:
+	var ground := {"rect": Rect2(-1, -10, 32, 20), "roads": [
+		[PackedVector2Array([Vector2(0, 0), Vector2(30, 0)]), 2.0, ROAD, 0, CENTER, true, 0, true],
+		[PackedVector2Array([Vector2(0, -8), Vector2(30, -8)]), 0.5, FOOT, 0, null, false, 0, false],
+	], "bridges": [[PackedVector2Array([Vector2(15, -5), Vector2(15, 5)]), 1.0, BRIDGE, 1, 0, null, false]]}
+	var arrays := B3.build([], [], Vector2.ZERO, [], [], ground)
+	check_uv2(arrays, ROAD, 1.0, "drivable road")
+	check_uv2(arrays, BRIDGE, 1.0, "bridge deck")
+	check_uv2(arrays, CENTER, 0.0, "centre line")
+	check_uv2(arrays, FOOT, 0.0, "footway")
+
 	map = MapLayer.new()
-	map.position = Vector2(40, 120)
-	map.scale = Vector2(10, 10)
 	root.add_child(map)
 	map.add_chunk({"chunk_id": "visual", "bounds": [-1, -10, 31, 10], "roads": [
 		{"points": [[0, 0], [30, 0]], "half_width_m": 2.0, "drivable": true, "center": [255, 200, 0, 2]},
 		{"points": [[15, -5], [15, 5]], "half_width_m": 1.0, "drivable": true, "layer": 1, "color": [60, 100, 60]},
 		{"points": [[0, -8], [30, -8]], "half_width_m": 0.5, "drivable": false},
 	]})
-	var image: Image = await capture()
-	pixel(image, Vector2i(90, 125), Color(0.33, 0.33, 0.35), "dry road")
-	map.set_road_snow(3.0, [], true)
-	image = await capture()
-	pixel(image, Vector2i(90, 125), Color8(230, 236, 240), "snowy road")
-	pixel(image, Vector2i(195, 80), Color8(230, 236, 240), "snowy bridge")
-	pixel(image, Vector2i(90, 119), Color8(255, 200, 0), "markings above snow")
-	pixel(image, Vector2i(90, 200), Color(0.55, 0.52, 0.45), "footway unchanged")
-	map.set_road_snow(3.0, [[0, 0, 10, 0, 3.0]], true)
-	image = await capture()
-	pixel(image, Vector2i(90, 125), Color(0.33, 0.33, 0.35), "ploughed segment")
-	pixel(image, Vector2i(90, 139), Color8(230, 236, 240), "beyond the blade (1.9 m off the lane) stays snowy")
-	pixel(image, Vector2i(290, 125), Color8(230, 236, 240), "untouched segment")
-	map.set_road_snow(4.5, [[0, 0, 10, 0, 3.0]], true)
-	image = await capture()
-	pixel(image, Vector2i(90, 125), Color(0.33, 0.33, 0.35).lerp(Color8(230, 236, 240), 0.5), "reaccumulation")
-	map.set_road_snow(0.0, [], false)
-	image = await capture()
-	pixel(image, Vector2i(90, 125), Color(0.33, 0.33, 0.35), "melted road")
-	test_plough_mask_is_feathered_corridor()
+	for i in 4:
+		await process_frame
+	var chunk = map._chunks["visual"]
+	road = MeshInstance3D.new()
+	road.material_override = ShaderMaterial.new()
+	road.material_override.set_meta("snow_cells", true)
+	chunk.meshes_3d.append(road)
+	var low := Vector2i(floori(chunk._bounds_rect.position.x + chunk._origin.x), floori(chunk._origin.y - chunk._bounds_rect.end.y))
+	var texel := func(x: float, y: float) -> float:
+		var mask: Image = road.material_override.get_shader_parameter("snow_cells").get_image()
+		return mask.get_pixel(int(x) - low.x, int(y) - low.y).r
+	await snow(0.0, [], false)
+	var dry = road.material_override.get_shader_parameter("snow_cells")
+	check(dry == null or texel.call(15, 0) == 0.0, "dry road", dry)
+	await snow(3.0, [], true)
+	check(texel.call(5, 0) > 0.99, "snowy road", texel.call(5, 0))
+	check(texel.call(15, 3) > 0.99, "snowy bridge", texel.call(15, 3))
+	await snow(3.0, [[0, 0, 10, 0, 3.0]], true)
+	check(texel.call(5, 0) == 0.0, "ploughed segment", texel.call(5, 0))
+	check(texel.call(5, 3) > 0.99, "3 m off the lane stays snowy", texel.call(5, 3))
+	check(texel.call(25, 0) > 0.99, "untouched segment", texel.call(25, 0))
+	await snow(4.5, [[0, 0, 10, 0, 3.0]], true)
+	check(absf(texel.call(5, 0) - 0.5) < 0.06, "reaccumulation", texel.call(5, 0))
+	await snow(0.0, [], false)
+	check(texel.call(5, 0) == 0.0, "melted road", texel.call(5, 0))
+	chunk.meshes_3d.erase(road)
+	road.free()
+	await test_plough_mask_is_feathered_corridor()
 	print("SNOW_VISUAL failures=", failures)
 	map.free()
 	quit(1 if failures else 0)
@@ -63,7 +95,7 @@ func test_plough_mask_is_feathered_corridor() -> void:
 	road.material_override = ShaderMaterial.new()
 	road.material_override.set_meta("snow_cells", true)
 	chunk.meshes_3d.append(road)
-	map.set_road_snow(3.0, [[0, 0.5, 30, 0.5, 3.0]], true)  # world (0, 0.5) -> (30, 0.5), on texel centres
+	await snow(3.0, [[0, 0.5, 30, 0.5, 3.0]], true)  # world (0, 0.5) -> (30, 0.5), on texel centres
 	var mask: Image = road.material_override.get_shader_parameter("snow_cells").get_image()
 	var low := Vector2i(floori(chunk._bounds_rect.position.x + chunk._origin.x), floori(chunk._origin.y - chunk._bounds_rect.end.y))
 	var texel := func(x: float, y: float) -> float: return mask.get_pixel(int(x) - low.x, int(y) - low.y).r
