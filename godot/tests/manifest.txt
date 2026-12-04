@@ -81,6 +81,7 @@ res://tests/pause_phone.gd  # takes a screenshot mid-test (frame_post_draw): han
 res://tests/road_snow_render.gd  # rendered pixel regression: needs a display
 res://tests/road_strokes.gd  # rendered regression: needs a display
 res://tests/settings_keyboard.gd  # needs isolated settings (XDG_DATA_HOME) and a display; fails headless
+res://tests/shader_warmup.gd  # rendered: needs a display (times the first draw)
 res://tests/shadow_bench.gd  # benchmark, not an assertion test
 res://tests/shadow_scene.gd  # visual check: screenshot tool
 res://tests/shop_lights_render.gd  # rendered regression: needs a display (PNG path argument)

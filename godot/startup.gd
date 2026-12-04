@@ -109,6 +109,8 @@ func _ready() -> void:
 	if not _city in _cities:
 		_city = _cities[0]
 	_build_shell()
+	if DisplayServer.get_name() != "headless":
+		preload("res://shader_warmup.gd").warm_up(self)  # the menu idles: compile every shader now, not in play
 	for flag in ["--skip-menu", "--selftest", "--audiotest", "--inputtest", "--screenshot", "--bench", "--visual-test"]:
 		if flag in command_line:
 			_game = preload("res://main.tscn").instantiate()
