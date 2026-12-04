@@ -137,6 +137,7 @@ var _last_frame_usec := 0  # frame-time accounting (godot-18): real time between
 var _bench := 0.0  # --bench SECONDS: drive-through measurement, then the report as JSON
 var _bench_left := 0.0
 var _bench_hide: PackedStringArray = []
+var _bench_totals := {}  # --bench: section totals at the previous frame (long-frame attribution)
 var _bench_pre_draw := 0  # --bench: when the renderer started this frame (usec)
 var override_altitude := NAN  # --sun-altitude
 var _sky_bodies_key := Transform2D(Vector2.INF, Vector2.INF, Vector2.INF)  # the sky discs' last (sun alt, az, moon alt, az, illumination)
@@ -953,6 +954,14 @@ func _process(delta: float) -> void:
 	var now_usec := Time.get_ticks_usec()
 	if _last_frame_usec > 0 and not entities.shown_state().is_empty() and (_bench <= 0.0 or _bench - _bench_left > 5.0):
 		Perf.frame((now_usec - _last_frame_usec) / 1000.0)  # --bench: after 5 s of warm-up (the first chunks)
+	if _bench > 0.0:  # --bench: a frame over 50 ms prints the sections that ran since the previous frame (ms)
+		var ran := {}
+		for name in Perf.sections:
+			var total: int = Perf.sections[name][1]
+			if total != _bench_totals.get(name, 0): ran[name] = snappedf((total - _bench_totals.get(name, 0)) / 1000.0, 0.1)
+			_bench_totals[name] = total
+		if _last_frame_usec > 0 and now_usec - _last_frame_usec > 50000 and _bench - _bench_left > 5.0:
+			print("LONGFRAME ", (now_usec - _last_frame_usec) / 1000.0, " ", JSON.stringify(ran))
 	_last_frame_usec = now_usec
 	_process_chunk_queues(now_usec)
 	entities.update_frame(delta)  # first: the camera below and the drawing use this one sample
