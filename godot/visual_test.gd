@@ -3104,7 +3104,7 @@ func _finish() -> void:
 	var perf := preload("res://perf.gd")
 	var sections := {}
 	for name in ["render_3d_gpu", "render_3d_cpu", "render_gpu", "render_cpu",
-			"precipitation_3d", "chunk_add", "chunk_prepare_main", "chunk_layers", "chunk_ground_dict", "chunk_lamps_3d", "chunk_lamps_main", "chunk_wildlife", "chunk_meshes_main", "chunk_mesh_surface", "chunk_build_worker", "chunk_buildings_build", "chunk_unload"]:
+			"precipitation_3d", "chunk_add", "chunk_prepare_main", "chunk_layers", "chunk_ground_dict", "chunk_lamps_3d", "chunk_lamps_main", "chunk_wildlife", "chunk_meshes_main", "chunk_mesh_surface", "chunk_mesh_steps", "chunk_road_snow", "chunk_build_worker", "chunk_buildings_build", "chunk_unload"]:
 		if perf.sections.has(name):
 			var s: Array = perf.sections[name]
 			sections[name] = {"avg_ms": s[1] / 1000.0 / maxi(1, s[0]), "max_ms": s[2] / 1000.0}

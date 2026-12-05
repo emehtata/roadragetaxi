@@ -589,7 +589,6 @@ func set_obstacles(knocked: Dictionary) -> bool:
 	var lamps_changed: bool = broken != _broken
 	if lamps_changed:
 		_broken = broken
-		_lamps_3d()
 	if _data.get("bollards", []).is_empty():
 		return lamps_changed
 	var own_knocked := {}
@@ -973,7 +972,9 @@ func _meshes_done(arrays: Dictionary, instances: Array) -> void:
 		_building_task = -1
 	Perf.add("chunk_build_worker", arrays.get("build_usec", 0))
 	meshes_3d = instances
+	var snow_started := Time.get_ticks_usec()
 	_road_snow_3d()
+	Perf.add("chunk_road_snow", Time.get_ticks_usec() - snow_started)  # up to its first yield
 	_volumes = {"stats": arrays["stats"]}  # the vertices live in the meshes
 	if is_inside_tree():
 		get_parent().add_building_meshes(self)

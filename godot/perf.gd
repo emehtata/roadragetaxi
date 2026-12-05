@@ -10,6 +10,13 @@ static var keep_all := false
 static var counters := {}  # name -> value (gauges: chunks, buildings, windows...)
 
 
+## Blocking main-thread wait on a worker task; prints WAIT when over 30 ms (diagnostic).
+static func wait(name: String, task: int) -> void:
+	var t := Time.get_ticks_usec()
+	WorkerThreadPool.wait_for_task_completion(task)
+	if Time.get_ticks_usec() - t > 30000: print("WAIT ", name, " ", (Time.get_ticks_usec() - t) / 1000.0)
+
+
 static func add(name: String, usec: int) -> void:
 	var s: Array = sections.get(name, [0, 0, 0])
 	s[0] += 1

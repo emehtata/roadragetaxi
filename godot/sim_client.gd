@@ -35,6 +35,7 @@ var _next_generation := 0
 var _origin := Vector2.ZERO  # the world message's centre: the worker prepares each chunk for it (MapChunk.prepare)
 const CHUNK_PREFIX := "{\"type\":\"chunk\","  # protocol.encode: compact JSON, "type" first
 const MapChunk := preload("res://map_chunk.gd")
+const Perf := preload("res://perf.gd")
 
 
 func _process(delta: float) -> void:

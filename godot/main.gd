@@ -955,7 +955,7 @@ func _process(delta: float) -> void:
 	var now_usec := Time.get_ticks_usec()
 	if _last_frame_usec > 0 and not entities.shown_state().is_empty() and (_bench <= 0.0 or _bench - _bench_left > 5.0):
 		Perf.frame((now_usec - _last_frame_usec) / 1000.0)  # --bench: after 5 s of warm-up (the first chunks)
-	if _bench > 0.0:  # --bench: a frame over 50 ms prints the sections that ran since the previous frame (ms)
+	if true:  # a frame over 150 ms (50 under --bench) prints the sections that ran since the previous frame (ms)
 		var ran := {}
 		for name in Perf.sections:
 			var total: int = Perf.sections[name][1]
@@ -963,6 +963,8 @@ func _process(delta: float) -> void:
 			_bench_totals[name] = total
 		if _last_frame_usec > 0 and now_usec - _last_frame_usec > 50000 and _bench - _bench_left > 5.0:
 			print("LONGFRAME ", (now_usec - _last_frame_usec) / 1000.0, " ", JSON.stringify(ran))
+		elif _bench <= 0.0 and _last_frame_usec > 0 and now_usec - _last_frame_usec > 150000:
+			print("STALL ", (now_usec - _last_frame_usec) / 1000.0, " ", JSON.stringify(ran))
 	_last_frame_usec = now_usec
 	_process_chunk_queues(now_usec)
 	entities.update_frame(delta)  # first: the camera below and the drawing use this one sample

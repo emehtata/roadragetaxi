@@ -13,6 +13,7 @@
 extends Node2D
 
 const BS := preload("res://building_style.gd")
+const Perf := preload("res://perf.gd")
 const CameraModes := preload("res://camera_modes.gd")
 const RS := preload("res://render_style.gd")  # the puddles' colour
 const MOON_TEXTURE := preload("res://assets/moon/2k_moon.jpg")
@@ -1317,7 +1318,7 @@ func place_body(key: String, build: Callable, at: Vector2, heading: float, eleva
 			var task: int = _person_jobs[key][1]
 			if _built_this_frame or not WorkerThreadPool.is_task_completed(task):
 				return
-			WorkerThreadPool.wait_for_task_completion(task)
+			Perf.wait("buildings_3d.gd:1320", task)
 			arrays = _person_jobs[key][0][0]
 			_person_jobs.erase(key)
 			_built_this_frame = true
