@@ -976,3 +976,14 @@ def test_roads_through_a_building_from_the_grid_match_the_full_scan():
     full = TaxiManager(ways=ways)._roads_through(building, points, bbox, ways)
     grid = TaxiManager(ways=ways)._roads_through(building, points, bbox, ways, SpatialWayGrid(ways))
     assert full == grid == [through]
+
+
+def test_waiting_position_far_from_roads_is_bounded(monkeypatch):
+    way = Way(points_m=[(50000.0, 0.0), (50200.0, 0.0)], highway="residential", half_width_m=4.5)
+    taxi_mgr = TaxiManager(ways=[way])
+    calls = []
+    real = taxi_mgr._ways_near
+    monkeypatch.setattr(taxi_mgr, "_ways_near", lambda x, y, reach: calls.append(reach) or real(x, y, reach))
+
+    assert taxi_mgr.passenger_waiting_position(TaxiTarget(0.0, 0.0, "x")) == (0.0, 0.0, 0.0)
+    assert len(calls) <= 3 and max(calls) <= 4000.0

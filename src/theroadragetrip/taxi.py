@@ -27,6 +27,8 @@ from .traffic_rules import nearest_traffic_light_ahead
 logger = logging.getLogger(__name__)
 MAX_PHONE_OFFERS = 3
 PHONE_OFFER_MIN_LIFETIME_S = 30.0
+PASSENGER_ROAD_MAX_REACH_M = 4000.0
+PASSENGER_ROAD_REACHES_M = (250.0, 1000.0, PASSENGER_ROAD_MAX_REACH_M)
 PHONE_OFFER_MAX_LIFETIME_S = 90.0
 PHONE_OFFER_MIN_INTERVAL_S = 10.0
 PHONE_OFFER_MAX_INTERVAL_S = 60.0
@@ -1361,8 +1363,7 @@ class TaxiManager:
 
     def passenger_waiting_position(self, target: TaxiTarget) -> Tuple[float, float, float]:
         """Place a phone passenger at the right edge of the nearest road."""
-        reach = 250.0
-        while True:  # the nearest road found within `reach` is the nearest of all
+        for reach in PASSENGER_ROAD_REACHES_M:  # the nearest road found within `reach` is the nearest of all
             nearest = None
             nearest_distance = float("inf")
             for way in self._ways_near(target.x, target.y, reach):
@@ -1373,9 +1374,10 @@ class TaxiManager:
                     if distance < nearest_distance:
                         nearest = (way, start, end, px, py)
                         nearest_distance = distance
-            if nearest_distance <= reach or reach > 1e6:
+            if nearest_distance <= reach:
                 break
-            reach *= 4.0
+        else:
+            nearest = None  # no road within PASSENGER_ROAD_MAX_REACH_M
         if nearest is None:
             return target.x, target.y, 0.0
 
