@@ -70,6 +70,7 @@ var _lamp_task := -1  # the 3D lamp posts' arrays, built on a worker
 var _lamp_build := 0  # the newest lamp build: an older one's arrays are dropped
 var _lamp_tasks: Array[int] = []  # every live lamp task id; reaped only once completed
 static var _lamp_orphans: Array[int] = []  # ids of freed chunks' tasks still running
+var forest_node_hook := Callable()  # tests: replaces the forest worker build (returns a Node3D)
 var lamp_arrays_hook := Callable()  # tests: replaces B3.lamp_posts_arrays(rows, ground_heights)
 var forest_ms := [0.0, 0.0]  # the 3D forest's CPU time: placement, instance build (worker threads)
 var _forest_look := []  # the season and leaflessness the 3D forest was built for
@@ -84,10 +85,8 @@ static var ready_refreshes: Array[WeakRef] = []
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:  # light nodes of a chunk without lights never joined the tree
-		if _building_task >= 0:
-			WorkerThreadPool.wait_for_task_completion(_building_task)
-		if _forest_task >= 0:
-			WorkerThreadPool.wait_for_task_completion(_forest_task)
+		if _building_task >= 0: _lamp_orphans.append(_building_task)  # never wait: reaped later
+		if _forest_task >= 0: _lamp_orphans.append(_forest_task)
 		for result: Dictionary in _forest_results.values():
 			var node = result.get("node")
 			if is_instance_valid(node) and node.get_parent() == null: node.free()
@@ -775,7 +774,11 @@ func _build_world() -> void:
 		else:
 			_mesh_build += 1
 			var build_id := _mesh_build
-			_building_task = WorkerThreadPool.add_task(func(): _queue_meshes.call_deferred(_build_3d_timed(buildings, styles, origin, sites, landmarks, ground), build_id))
+			var self_ref: WeakRef = weakref(self)
+			_building_task = WorkerThreadPool.add_task(func():
+				var arrays := _build_3d_timed(buildings, styles, origin, sites, landmarks, ground)
+				var chunk: Variant = self_ref.get_ref()  # freed meanwhile: nothing to publish
+				if chunk != null: chunk._queue_meshes.call_deferred(arrays, build_id))
 		return
 ## The buildings of the chunk this one replaces (a resend after the map
 ## grew) stay until this chunk's own are built on the worker, so they don't
@@ -967,7 +970,7 @@ func _meshes_ready(arrays: Dictionary) -> void:
 func _meshes_done(arrays: Dictionary, instances: Array) -> void:
 	var started := Time.get_ticks_usec()
 	if _building_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_building_task)
+		_lamp_orphans.append(_building_task)  # finishing: reaped without blocking
 		_building_task = -1
 	Perf.add("chunk_build_worker", arrays.get("build_usec", 0))
 	meshes_3d = instances
@@ -1298,8 +1301,10 @@ static func fence_lines(points: PackedVector2Array) -> Array:
 ## leafless birch's bare crown, a felled one lying) and standing bollards as
 ## buildings_3d instances, rebuilt when the layer would redraw.
 func _tree_row(kind: String, variation: float, weights: Array = [], leafless := -1) -> Array:
-	var season: Array = _season if weights.is_empty() else weights
-	var bare := _trees_leafless if leafless < 0 else bool(leafless)
+	return _tree_row_of(kind, variation, _season if weights.is_empty() else weights, _trees_leafless if leafless < 0 else bool(leafless))
+
+
+static func _tree_row_of(kind: String, variation: float, season: Array, bare: bool) -> Array:
 	var style := tree_style(kind, variation)
 	var crown: Color = style["crown"]
 	var radius: float = style["radius"]
@@ -1431,7 +1436,7 @@ func _lamps_3d() -> void:
 static func _reap_lamps(ids: Array[int]) -> void:
 	for id in ids.duplicate():
 		if WorkerThreadPool.is_task_completed(id):
-			WorkerThreadPool.wait_for_task_completion(id)
+			WorkerThreadPool.wait_for_task_completion(id)  # completed: reaps without blocking
 			ids.erase(id)
 
 
@@ -1465,7 +1470,8 @@ func _request_forest() -> void:
 	_forest_look = [_season.duplicate(),_trees_leafless,_forest_detail_cell]
 	_forest_build += 1
 	var build_id := _forest_build
-	if _forest_task >= 0: WorkerThreadPool.wait_for_task_completion(_forest_task)
+	if _forest_task >= 0: _lamp_orphans.append(_forest_task)  # stale result is dropped by build_id
+	_reap_lamps(_lamp_orphans)
 	B3._tree_mesh("trunk")
 	if _forest_detail_at.is_finite():
 		for kind: String in ["pine","spruce","birch"]: B3.nature_mesh(kind)
@@ -1473,22 +1479,28 @@ func _request_forest() -> void:
 	var leafless := _trees_leafless
 	var detail_at := _forest_detail_at
 	var result := {}
+	var self_ref: WeakRef = weakref(self)
+	var rows_in := _forest_rows
+	var ground := ground_heights
+	var hook: Callable = forest_node_hook
 	_forest_results[build_id] = result
 	_forest_task = WorkerThreadPool.add_task(func():
-		var node := _forest_node(season,leafless,detail_at)
+		var node: Node3D = hook.call() if hook.is_valid() else _forest_node(rows_in,ground,season,leafless,detail_at)
 		result["node"] = node
-		_forest_ready.call_deferred(node,build_id))
+		var chunk: Variant = self_ref.get_ref()
+		if chunk != null: chunk._forest_ready.call_deferred(node,build_id)
+		else: node.queue_free())
 
 
-func _forest_node(season: Array, leafless: bool, detail_at: Vector2) -> Node3D:
+static func _forest_node(rows_in: Array, ground: Dictionary, season: Array, leafless: bool, detail_at: Vector2) -> Node3D:
 	var started := Time.get_ticks_usec()
 	var rows := []
-	for tree in _forest_rows:
-		var row := _tree_row(tree[1],tree[2],season,int(leafless))
+	for tree in rows_in:
+		var row := _tree_row_of(tree[1],tree[2],season,leafless)
 		row[0] = tree[0]
 		row[2] *= 1.15 + .35 * tree[2]
 		rows.append(row)
-	var node := B3.forest_node(rows,ground_heights,detail_at)
+	var node := B3.forest_node(rows,ground,detail_at)
 	node.set_meta("forest_build_ms",(Time.get_ticks_usec()-started)/1000.0)
 	return node
 
@@ -1498,7 +1510,7 @@ func _forest_ready(node: Node3D, build_id: int) -> void:
 	if build_id != _forest_build or not is_inside_tree():
 		node.free()
 		return
-	WorkerThreadPool.wait_for_task_completion(_forest_task)
+	_lamp_orphans.append(_forest_task)  # finishing: reaped without blocking
 	_forest_task = -1
 	forest_ms[1] = node.get_meta("forest_build_ms")
 	_set_dynamic_3d("forest",node)

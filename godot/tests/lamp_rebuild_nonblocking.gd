@@ -36,5 +36,26 @@ func run() -> void:
 	chunk._lamps_3d()  # freed while running: no error
 	OS.delay_msec(20)
 	chunk.free()
+	# a second forest rebuild never waits for the first worker
+	chunk = MapChunk.new()
+	chunk._forest_rows = [[Vector2.ZERO, "pine", 0.5]]
+	var forest_calls := [0]
+	chunk.forest_node_hook = func():
+		forest_calls[0] += 1
+		OS.delay_msec(400 if forest_calls[0] == 1 else 0)
+		return Node3D.new()
+	root.add_child(chunk)
+	chunk._request_forest()
+	OS.delay_msec(50)
+	chunk._forest_look = []
+	started = Time.get_ticks_usec()
+	chunk._request_forest()
+	check(Time.get_ticks_usec() - started < 2000, "second forest rebuild returns at once")
+	started = Time.get_ticks_usec()
+	chunk.free()  # freed while workers run: no wait
+	check(Time.get_ticks_usec() - started < 2000, "freeing a chunk with running forest tasks returns at once")
+	OS.delay_msec(500)
+	MapChunk._reap_lamps(MapChunk._lamp_orphans)
+	check(MapChunk._lamp_orphans.is_empty(), "orphans reaped once completed")
 	B3.current = null
 	quit(1 if failures else 0)

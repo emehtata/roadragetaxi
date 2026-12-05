@@ -84,7 +84,11 @@ func _parse_chunk(line: String) -> void:
 func _chunk_parsed(chunk_id: String, generation: int, message, usec: int) -> void:
 	if not _parsing.has(generation):
 		return
-	WorkerThreadPool.wait_for_task_completion(_parsing[generation])
+	if not WorkerThreadPool.is_task_completed(_parsing[generation]):  # never block: retry next frame
+		if is_inside_tree():
+			get_tree().process_frame.connect(_chunk_parsed.bind(chunk_id, generation, message, usec), CONNECT_ONE_SHOT)
+		return
+	WorkerThreadPool.wait_for_task_completion(_parsing[generation])  # completed: reaps without blocking
 	_parsing.erase(generation)
 	preload("res://perf.gd").add("parse_chunk", usec)
 	if _chunk_generations.get(chunk_id) != generation:
@@ -99,7 +103,8 @@ func _chunk_parsed(chunk_id: String, generation: int, message, usec: int) -> voi
 func _exit_tree() -> void:
 	_chunk_generations.clear()
 	for task in _parsing.values():
-		WorkerThreadPool.wait_for_task_completion(task)
+		if WorkerThreadPool.is_task_completed(task):
+			WorkerThreadPool.wait_for_task_completion(task)  # reap only; never blocks
 	_parsing.clear()
 
 
@@ -166,8 +171,10 @@ func close_connection() -> void:
 	# Chunk parsing runs in WorkerThreadPool lambdas that capture this client.
 	# Finish them and invalidate their deferred callbacks before quitting; Godot
 	# 4.7.2 can access-violate during shutdown if a captured lambda is still live.
+	while _parsing.values().any(func(t): return not WorkerThreadPool.is_task_completed(t)):
+		await get_tree().process_frame
 	for task in _parsing.values():
-		WorkerThreadPool.wait_for_task_completion(task)
+		WorkerThreadPool.wait_for_task_completion(task)  # completed: reap only
 	_parsing.clear()
 	_chunk_generations.clear()
 	await get_tree().process_frame
