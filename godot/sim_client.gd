@@ -85,8 +85,9 @@ func _chunk_parsed(chunk_id: String, generation: int, message, usec: int) -> voi
 	if not _parsing.has(generation):
 		return
 	if not WorkerThreadPool.is_task_completed(_parsing[generation]):  # never block: retry next frame
-		if is_inside_tree():
-			get_tree().process_frame.connect(_chunk_parsed.bind(chunk_id, generation, message, usec), CONNECT_ONE_SHOT)
+		var retry := _chunk_parsed.bind(chunk_id, generation, message, usec)
+		if is_inside_tree() and not get_tree().process_frame.is_connected(retry):
+			get_tree().process_frame.connect(retry, CONNECT_ONE_SHOT)
 		return
 	WorkerThreadPool.wait_for_task_completion(_parsing[generation])  # completed: reaps without blocking
 	_parsing.erase(generation)
@@ -171,10 +172,12 @@ func close_connection() -> void:
 	# Chunk parsing runs in WorkerThreadPool lambdas that capture this client.
 	# Finish them and invalidate their deferred callbacks before quitting; Godot
 	# 4.7.2 can access-violate during shutdown if a captured lambda is still live.
-	while _parsing.values().any(func(t): return not WorkerThreadPool.is_task_completed(t)):
+	# Bounded: a still-running task must never hang the quit (a blocking wait here deadlocked).
+	for i in 60:
+		if not _parsing.values().any(func(t): return not WorkerThreadPool.is_task_completed(t)): break
 		await get_tree().process_frame
 	for task in _parsing.values():
-		WorkerThreadPool.wait_for_task_completion(task)  # completed: reap only
+		if WorkerThreadPool.is_task_completed(task): WorkerThreadPool.wait_for_task_completion(task)  # completed: reap only
 	_parsing.clear()
 	_chunk_generations.clear()
 	await get_tree().process_frame

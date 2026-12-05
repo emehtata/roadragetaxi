@@ -99,7 +99,8 @@ func _notification(what: int) -> void:
 				node.free()
 		for node in _dynamic_3d.values():
 			if is_instance_valid(node):
-				node.queue_free()
+				if node.is_inside_tree(): node.queue_free()
+				else: node.free()
 
 
 func setup(message: Dictionary, origin: Vector2) -> void:
@@ -1479,17 +1480,17 @@ func _request_forest() -> void:
 	var leafless := _trees_leafless
 	var detail_at := _forest_detail_at
 	var result := {}
+	_forest_results[build_id] = result
 	var self_ref: WeakRef = weakref(self)
 	var rows_in := _forest_rows
 	var ground := ground_heights
 	var hook: Callable = forest_node_hook
-	_forest_results[build_id] = result
 	_forest_task = WorkerThreadPool.add_task(func():
 		var node: Node3D = hook.call() if hook.is_valid() else _forest_node(rows_in,ground,season,leafless,detail_at)
 		result["node"] = node
 		var chunk: Variant = self_ref.get_ref()
 		if chunk != null: chunk._forest_ready.call_deferred(node,build_id)
-		else: node.queue_free())
+		else: node.call_deferred("free"))  # worker thread: no queue_free (needs a SceneTree, not thread-safe)
 
 
 static func _forest_node(rows_in: Array, ground: Dictionary, season: Array, leafless: bool, detail_at: Vector2) -> Node3D:
