@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -161,7 +162,29 @@ def run_one(scenario: dict, start_time: str, out_root: Path) -> dict:
     path = out / "result.json"
     result = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
         "scenario": scenario["id"], "status": "failed", "errors": ["the client wrote no result (godot.log)"]}
+    if scenario.get("record_stalls"):
+        result["stalls"] = _stall_lines(out / "godot.log")
+        result["server_ticks"] = _server_ticks(out / "server.log")
+        if scenario.get("require_tile_merge") and not result.get("render", {}).get("state_timeline", {}).get("tile_events"):
+            result["status"] = "failed"
+            result["errors"] = [*result.get("errors", []), "no tile merge during drive"]
+        path.write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result | {"dir": str(out)}
+
+
+def _stall_lines(log_path: Path) -> dict:
+    """The client's STALL (frame gap over 150 ms) and WAIT (blocking worker wait over 30 ms) lines from godot.log."""
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines() if log_path.exists() else []
+    stall = [l for l in lines if l.startswith("STALL ")]
+    wait = [l for l in lines if l.startswith("WAIT ")]
+    return {"stall_count": len(stall), "wait_count": len(wait), "stall": stall, "wait": wait}
+
+
+def _server_ticks(log_path: Path) -> list:
+    """One entry per server 'Tick ms' line: the max tick in ms and the count of ticks over 33.3 ms."""
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines() if log_path.exists() else []
+    ticks = [re.search(r"Tick ms: .*max ([\d.]+), (\d+)/(\d+) over ([\d.]+)", l) for l in lines if "Tick ms:" in l]
+    return [{"max_ms": float(m[1]), "over_budget": int(m[2]), "ticks": int(m[3]), "budget_ms": float(m[4])} for m in ticks if m]
 
 
 def _run_pause_quit_confirmation(scenario: dict, out: Path) -> dict:

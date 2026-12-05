@@ -125,6 +125,7 @@ Scenarios live in `tools/visual_scenarios.json`. Fields:
 | `lineup_top_m` | the height (default 3.5 m) up to which each lineup body must be inside the screen |
 | `with_tram`, `lineup_tram_s`, `lineup_no_coach` | with `lineup_kinds`: the lineup's tram section too, starting `lineup_tram_s` m along the road (default 27); `lineup_no_coach` leaves out the train coach under it |
 | `lane_assist` | press `K` once the taxi is ready ("keep car on lane") |
+| `record_stalls` | merge `stalls` (`stall_count`, `wait_count` and the raw `STALL ` / `WAIT ` lines of godot.log) into result.json; measurement only. With `require_tile_merge` the run fails unless a tile arrived during the drive |
 | `extends` | the id of another scenario whose fields this one starts from; its own fields override them, `null` removes one |
 | `engine_args` | extra Godot engine flags before `--`, e.g. `["--rendering-method", "forward_plus", "--rendering-driver", "vulkan"]` (the result records the active renderer and GPU) |
 | `binoculars.clear_street` | `true`: the client draws no server walkers or NPC cars (`entities.drop_traffic`), so none can stand in a street target's sight line. A remaining blocker (walker 1.9 m, car 2 m, bus/truck/tram/tractor 4.2 m, within the target's width of the ray to the target's middle and taller than the ray there) is named in the readiness message and the run fails when it persists (60 s of no change) |
