@@ -40,6 +40,8 @@ res://tests/phone_apps.gd
 res://tests/pause_save.gd
 res://tests/pedestrian_render.gd
 res://tests/person_build_stall.gd
+res://tests/lamp_rebuild_nonblocking.gd
+res://tests/sim_client_parse_nonblocking.gd
 res://tests/train_doors.gd
 res://tests/wildlife.gd
 res://animal_models_test.gd
