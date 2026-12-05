@@ -1,0 +1,40 @@
+## Run: godot --headless --path godot --script res://tests/lamp_rebuild_nonblocking.gd
+## A second lamp build never waits for the first worker; only the newest build is applied.
+extends SceneTree
+const B3 := preload("res://buildings_3d.gd")
+const MapChunk := preload("res://map_chunk.gd")
+
+class Layer:
+	var added := []
+	func add(nodes: Array) -> void: added.append_array(nodes)
+
+var failures := 0
+func _initialize() -> void: call_deferred("run")
+func check(ok: bool, message: String) -> void:
+	if not ok: failures += 1; printerr("FAIL: ", message)
+
+func run() -> void:
+	var layer := Layer.new()
+	B3.current = layer
+	var chunk := MapChunk.new()
+	chunk.street_lights = PackedVector2Array([Vector2(1, 1)])
+	chunk._data = {"street_lights": [[1.0, 1.0, 0.0]]}
+	var calls := [0]
+	chunk.lamp_arrays_hook = func(_rows, _ground):
+		calls[0] += 1
+		OS.delay_msec(400 if calls[0] == 1 else 0)
+		return {"transforms": [Transform3D.IDENTITY] if calls[0] == 1 else [Transform3D.IDENTITY, Transform3D.IDENTITY]}
+	chunk._lamps_3d()
+	OS.delay_msec(50)  # the first worker is running
+	var started := Time.get_ticks_usec()
+	chunk._lamps_3d()
+	check(Time.get_ticks_usec() - started < 2000, "second lamps build returns at once")
+	for i in 80: await process_frame
+	check(chunk._lamp_tasks.is_empty(), "every finished task id reaped")
+	check(layer.added.size() == 1, "only the newest build applied")
+	if layer.added.size() == 1: check(layer.added[0].get_child(0).multimesh.instance_count == 2, "the second build's result")
+	chunk._lamps_3d()  # freed while running: no error
+	OS.delay_msec(20)
+	chunk.free()
+	B3.current = null
+	quit(1 if failures else 0)

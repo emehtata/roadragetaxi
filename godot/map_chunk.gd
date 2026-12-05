@@ -68,6 +68,9 @@ var _forest_detail_cell := Vector2i(2147483647,2147483647)
 var _forest_detail_at := Vector2.INF
 var _lamp_task := -1  # the 3D lamp posts' arrays, built on a worker
 var _lamp_build := 0  # the newest lamp build: an older one's arrays are dropped
+var _lamp_tasks: Array[int] = []  # every live lamp task id; reaped only once completed
+static var _lamp_orphans: Array[int] = []  # ids of freed chunks' tasks still running
+var lamp_arrays_hook := Callable()  # tests: replaces B3.lamp_posts_arrays(rows, ground_heights)
 var forest_ms := [0.0, 0.0]  # the 3D forest's CPU time: placement, instance build (worker threads)
 var _forest_look := []  # the season and leaflessness the 3D forest was built for
 var _season_layers: Array[Node2D] = []  # landuse and islands: their green kinds follow the season
@@ -89,8 +92,9 @@ func _notification(what: int) -> void:
 			var node = result.get("node")
 			if is_instance_valid(node) and node.get_parent() == null: node.free()
 		_forest_results.clear()
-		if _lamp_task >= 0:
-			WorkerThreadPool.wait_for_task_completion(_lamp_task)
+		_lamp_orphans.append_array(_lamp_tasks)  # still running: reaped by a later _reap_lamps
+		_lamp_tasks.clear()
+		_reap_lamps(_lamp_orphans)
 		for node in meshes_3d:
 			if is_instance_valid(node) and node.get_parent() == null:
 				node.free()
@@ -1412,15 +1416,29 @@ func _lamps_3d() -> void:
 	# Workers calculate placements; the main thread uploads one instance batch.
 	_lamp_build += 1
 	var build_id := _lamp_build
-	if _lamp_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_lamp_task)
-	_lamp_task = WorkerThreadPool.add_task(func(): _lamps_ready.call_deferred(B3.lamp_posts_arrays(rows, ground_heights), build_id))
+	_reap_lamps(_lamp_tasks)
+	_reap_lamps(_lamp_orphans)
+	var self_ref: WeakRef = weakref(self)
+	var hook: Callable = lamp_arrays_hook
+	_lamp_task = WorkerThreadPool.add_task(func():
+		var arrays: Dictionary = hook.call(rows, ground_heights) if hook.is_valid() else B3.lamp_posts_arrays(rows, ground_heights)
+		var chunk: Variant = self_ref.get_ref()  # freed meanwhile: nothing to publish
+		if chunk != null: chunk._lamps_ready.call_deferred(arrays, build_id))
+	_lamp_tasks.append(_lamp_task)
+
+
+## Reaps finished tasks without blocking; a running one stays in `ids`.
+static func _reap_lamps(ids: Array[int]) -> void:
+	for id in ids.duplicate():
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+			ids.erase(id)
 
 
 func _lamps_ready(arrays: Dictionary, build_id: int) -> void:
+	_reap_lamps(_lamp_tasks)
 	if build_id != _lamp_build:
 		return
-	WorkerThreadPool.wait_for_task_completion(_lamp_task)
 	_lamp_task = -1
 	var started := Time.get_ticks_usec()
 	_set_dynamic_3d("lamps", B3.lamp_posts_from_arrays(arrays))

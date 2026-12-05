@@ -194,3 +194,28 @@ def test_protocol_v1_rejected():
     assert protocol.PROTOCOL_VERSION == 3
     with pytest.raises(protocol.ProtocolError):
         protocol.decode(protocol.encode({"type": "command", "version": 1}).rstrip(b"\n"))
+
+
+def test_send_state_never_blocks_on_non_reading_peer(monkeypatch):
+    import socket
+    import time
+
+    from theroadragetrip import transport
+
+    monkeypatch.setattr(transport, "SEND_STALL_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(transport, "SEND_BUFFER_BYTES", 4096)
+    listener = socket.create_server(("127.0.0.1", 0))
+    peer = socket.create_connection(listener.getsockname())
+    server_sock, _ = listener.accept()
+    listener.close()
+    conn = transport.LineJSONConnection(server_sock)
+    state = {"type": "state", "state": {"blob": "x" * 2_000_000}}
+    deadline = time.monotonic() + 5.0
+    while not conn.is_closed and time.monotonic() < deadline:
+        started = time.perf_counter()
+        conn.send_state(state)
+        assert time.perf_counter() - started < 0.005
+        time.sleep(0.02)
+    peer.close()
+    assert conn.is_closed
+    assert "stopped reading" in str(conn.error) or "queue full" in str(conn.error)
