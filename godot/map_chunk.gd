@@ -766,9 +766,6 @@ func _build_world() -> void:
 			return [frame.at(0, -.47), frame.at(0, .47)]),
 		"bus_bays": _data.get("bus_stops", []).map(func(stop): return [_points(stop["bay"]), Detail._rgb(stop["color"]) if stop.has("color") else Color8(82, 82, 78)])}
 	Perf.add("chunk_ground_dict", Time.get_ticks_usec() - started)
-	var lamps_started := Time.get_ticks_usec()
-	_lamps_3d()
-	Perf.add("chunk_lamps_3d", Time.get_ticks_usec() - lamps_started)
 	if not (buildings.is_empty() and sites.is_empty() and landmarks.is_empty() and ground.is_empty()):
 		if not build_async:
 			_meshes_ready(_build_3d_timed(buildings, styles, origin, sites, landmarks, ground))
@@ -954,6 +951,7 @@ static func drain_ready_meshes(budget_usec: int) -> int:
 			_free_nodes(entry[4])
 		elif entry[3] == null:
 			entry[3] = B3.mesh_steps(entry[1])
+			Perf.add("chunk_mesh_steps", Time.get_ticks_usec() - step_started)
 		elif not entry[3].is_empty():
 			entry[4].append_array(entry[3].pop_front().call())
 			Perf.add("chunk_mesh_surface", Time.get_ticks_usec() - step_started)

@@ -13,7 +13,16 @@ func _initialize() -> void: call_deferred("run")
 func check(ok: bool, message: String) -> void:
 	if not ok: failures += 1; printerr("FAIL: ", message)
 
+func test_chunk_build_skips_lamp_posts() -> void:
+	var chunk := MapChunk.new()
+	chunk.street_lights = PackedVector2Array([Vector2(1, 1)])
+	chunk._data = {"street_lights": [[1.0, 1.0, 0.0]]}
+	check(chunk.set_obstacles({"k": [1.0, -1.0, 0.0, "street_lamp"]}), "knocked lamp reported changed")
+	check(chunk._dynamic_3d.get("lamps") == null and chunk._lamp_task == -1, "no lamp node or task")
+	chunk.free()
+
 func run() -> void:
+	test_chunk_build_skips_lamp_posts()
 	var layer := Layer.new()
 	B3.current = layer
 	var chunk := MapChunk.new()
