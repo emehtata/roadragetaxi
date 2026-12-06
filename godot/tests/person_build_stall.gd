@@ -39,6 +39,7 @@ func run() -> void:
 			break
 		await create_timer(0.01).timeout
 	check(shown == 12, "after the workers finish %d of 12 people are drawn" % shown)
+	await player_gait_geometry_advances(renderer)
 	await advancing_gait_visibility(renderer)
 	await cold_cache_and_restart(renderer)
 	B3.defer_builds = false
@@ -47,6 +48,43 @@ func run() -> void:
 	renderer.free()
 	print("Person build stall: ", "FAIL" if failed else "ok")
 	quit(1 if failed else 0)
+
+
+func player_gait_geometry_advances(renderer: Node) -> void:
+	# Exercise the player's production submission, not only person_pose or mesh IDs.
+	var entities := Entities.new()
+	entities.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(entities)
+	entities.view_rect = Rect2(-100, -100, 200, 200)
+	var taxi := {"x": 80.0, "y": 80.0, "heading": 0.0, "speed": 0.0}
+	var player := {"x": 0.0, "y": 0.0, "heading": 0.0, "speed": 1.4, "facing": 0.0}
+	var state := {"player": taxi, "player_pedestrian": player, "on_foot": true, "calendar": {"season": [1.0, 0.0, 0.0, 0.0]}}
+	var shapes := [{}, {}, {}]
+	for frame in 360:
+		var direction: int = frame / 120
+		player.x = frame * 0.02 if direction == 0 else (240 - frame) * 0.02 if direction == 1 else 0.0
+		player.y = (frame - 240) * 0.02 if direction == 2 else 0.0
+		player.facing = PI if direction == 1 else PI / 2.0 if direction == 2 else 0.0
+		player.speed = 3.0 if direction == 2 else 1.4
+		entities._clock = frame / 60.0
+		entities._frame = {"a": state, "b": state, "t": 0.0}
+		entities._refresh_entities()
+		for row in renderer._car_nodes.slice(0, renderer._cars_used):
+			var node: MeshInstance3D = row[0]
+			if node.material_override != B3._shared["organic"]: continue
+			check(Vector2(node.position.x, node.position.z).distance_to(Vector2(player.x, -player.y)) < 0.001, "player's actual body follows forward/backward/sideways displacement")
+			var arrays := node.mesh.surface_get_arrays(0)
+			var feet := PackedVector3Array()
+			for i in arrays[Mesh.ARRAY_VERTEX].size():
+				if int(arrays[Mesh.ARRAY_TEX_UV2][i].x) == 4: feet.append(arrays[Mesh.ARRAY_VERTEX][i])
+			shapes[direction][hash(feet)] = true
+		await create_timer(0.005).timeout
+	for direction in 3:
+		check(shapes[direction].size() >= 6, "player feet change through six actual shapes in direction %d (%d seen)" % [direction, shapes[direction].size()])
+	entities.first_person = true
+	entities._refresh_entities()
+	check(renderer._car_nodes.slice(0, renderer._cars_used).all(func(row): return row[0].material_override != B3._shared["organic"]), "player figure stays hidden in first person")
+	entities.free()
 
 
 func advancing_gait_visibility(renderer: Node) -> void:

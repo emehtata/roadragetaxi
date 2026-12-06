@@ -90,6 +90,7 @@ func _walk(delta: float) -> void:
 	var player: Dictionary = state.get("player", {})
 	if _walk_phase == 0 and not state.get("on_foot", true) and (_windshield_pressed or not scenario.get("windshield", false)) \
 			and Vector2(float(player.get("x", INF)), float(player.get("y", INF))).distance_to(Vector2(pose[0], pose[1])) <= POSE_M:
+		if walk.get("wait_for_map", false) and not _check_map(main.entities.player_position()).is_empty(): return
 		main._interact_pending = true  # F: out of the taxi
 		_walk_phase = 1
 	elif _walk_phase == 1 and state.get("on_foot", false):
@@ -105,6 +106,9 @@ func _walk(delta: float) -> void:
 		driving = true  # main.gd leaves the commands to this node
 		_walk_phase = 2
 	elif _walk_phase == 2 or (_walk_phase == 6 and walk.get("keep", false)):
+		if _walk_phase == 2 and walk.get("wait_for_map", false) and not _check_map(main.entities.player_position()).is_empty():
+			main.send({"forward": 0.0, "turn": 0.0, "sprint": false})
+			return
 		_walk_left -= delta
 		var keep: bool = walk.get("keep", false)  # still walking in the screenshot: the figure mid-stride
 		var on := _walk_left > 0.0 or keep
@@ -3122,6 +3126,25 @@ var _rail_bridge_snapshots := []
 const PeopleStateBuffer := preload("res://state_buffer.gd")
 var _people_meshes := {}
 var _people_snapshots := []
+var _player_gait_geometry := {}
+var _player_gait_trace := []
+
+
+## Read back actual local shoe vertices, independent of allocated mesh identity.
+func _foot_configuration(mesh: Mesh) -> Array:
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var parts: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var out := []
+	for side: float in [-1.0, 1.0]:
+		var bounds := AABB()
+		var first := true
+		for i in verts.size():
+			if int(parts[i].x) != 4 or verts[i].z * side <= 0.0: continue
+			bounds = AABB(verts[i], Vector3.ZERO) if first else bounds.expand(verts[i])
+			first = false
+		out.append([snappedf(bounds.get_center().x, 0.001), snappedf(bounds.position.y, 0.001)])
+	return out
 
 
 func _people_readiness() -> Array:
@@ -3156,11 +3179,22 @@ func _people_readiness() -> Array:
 			if not camera.is_position_in_frustum(centre): continue
 			var mesh_id := node.mesh.get_instance_id()
 			_people_meshes[mesh_id] = true
-			records.append({"kind": target[0], "mesh": mesh_id, "position": [node.position.x, node.position.y, node.position.z], "pixel": [camera.unproject_position(centre).x, camera.unproject_position(centre).y]})
+			var feet := _foot_configuration(node.mesh)
+			if target[0] == "player" and scenario.get("requires", {}).get("player_gait", false):
+				var walker: Dictionary = frame["a"].player_pedestrian
+				var pose: String = main.entities.person_pose(main.entities.player_walker(walker), main.entities._clock)
+				var trace := {"speed": walker.get("speed", 0.0), "pose": pose, "feet": feet, "position": [node.position.x, node.position.z]}
+				_player_gait_geometry[str(feet)] = true
+				if _player_gait_trace.is_empty() or _player_gait_trace[-1].pose != pose:
+					_player_gait_trace.append(trace)
+					if _player_gait_trace.size() > 24: _player_gait_trace.pop_front()
+				if float(walker.get("speed", 0.0)) < 0.2: missing.append("player gait requires moving authoritative speed")
+				if _player_gait_geometry.size() < 4: missing.append("player feet have not advanced through four configurations")
+			records.append({"feet": feet, "kind": target[0], "mesh": mesh_id, "position": [node.position.x, node.position.y, node.position.z], "pixel": [camera.unproject_position(centre).x, camera.unproject_position(centre).y]})
 			found = true
 			break
 		if not found: missing.append("%s has no nonempty visible person mesh at its current position and layer: %s" % [target[0], rejected])
-	_counts["people"] = {"deferred_builds": Buildings3D.defer_builds, "drawn": records, "distinct_gait_meshes": _people_meshes.size(), "captures": _people_snapshots}
+	_counts["people"] = {"deferred_builds": Buildings3D.defer_builds, "drawn": records, "distinct_gait_meshes": _people_meshes.size(), "captures": _people_snapshots, "player_gait_trace": _player_gait_trace, "foot_configurations": _player_gait_geometry.size()}
 	if not Buildings3D.defer_builds: missing.append("person regression must use asynchronous builds")
 	return missing
 
@@ -3200,6 +3234,12 @@ func _finish() -> void:
 			_people_snapshots.append(_counts.get("people", {}).get("drawn", []).duplicate(true))
 			if _people_snapshots[0].map(func(p): return p.mesh) == _people_snapshots[1].map(func(p): return p.mesh):
 				_measure_failures.append("person meshes did not change between gait captures")
+			if scenario.get("requires", {}).get("player_gait", false) and not (_people_snapshots[0].is_empty() or _people_snapshots[1].is_empty()):
+				var first: Dictionary = _people_snapshots[0][0]
+				var second: Dictionary = _people_snapshots[1][0]
+				if first.feet == second.feet: _measure_failures.append("player foot geometry did not change between captures")
+				if Vector3(first.position[0], 0, first.position[2]).distance_to(Vector3(second.position[0], 0, second.position[2])) < 0.1:
+					_measure_failures.append("player moved less than 0.1 m between gait captures")
 		if second_missing.is_empty():
 			main.get_viewport().get_texture().get_image().save_png(out_dir.path_join("screenshot_2.png"))
 	var rejections := await _spawn_rejections()
