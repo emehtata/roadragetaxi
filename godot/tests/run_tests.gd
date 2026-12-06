@@ -4028,6 +4028,11 @@ func test_buildings_3d() -> void:
 	check(is_equal_approx(deck_tops.max(), B3.DECK_M) and deck_tops.min() == 0.0, "the deck's road surface climbs from its end to full height")
 	check(Array(built["deck"]).any(func(v): return v.y < 0.01) and Array(built["deck"]).map(func(v): return v.y).max() > B3.DECK_M - 0.1,
 		"the slab and its piers stand from the ground up to the deck")
+	var rail_ends := MapChunk.rail_bridge_ends_of([[[0, 0], [100, 0]], [[100, 0], [200, 0]]], [[[0, 0], [-60, 0]]], Vector2.ZERO)
+	check(rail_ends.size() == 2 and rail_ends.has(Vector2.ZERO) and rail_ends.has(Vector2(200, 0)), "a bridge chain ramps at its own outer ends regardless of connected ground tracks")
+	var rail_mid := B3.rail_deck_height(Vector2(25, 0), rail_ends)
+	check(rail_mid > 0.0 and rail_mid < B3.DECK_M and is_equal_approx(B3.rail_deck_height(Vector2.ZERO, rail_ends), 0.0),
+		"rail height eases from the ground join to the bridge instead of stepping")
 	check(built["canopy"].size() >= 6 and Array(built["canopy"]).all(func(v): return is_equal_approx(v.y, 5.0)), "a canopy's roof at its height")
 	var meshes_built := B3.meshes(built.merged({"verts": PackedVector3Array(), "lit": PackedVector3Array(), "arena": PackedVector3Array(), "shadow": PackedVector3Array(),
 		"glass": PackedVector3Array(), "colors": PackedColorArray(), "roof_mask": PackedVector2Array()}))

@@ -571,6 +571,8 @@ func _nature_profile_state(message: Dictionary) -> void:
 
 
 func _ready() -> void:
+	if scenario.has("rail_bridge_train"):
+		main.entities.extra_trains = [{"id": "bridge_regression", "name": "bridge coach", "width_m": 2.89, "state": "STOPPED", "speed": 0.0, "line": "", "cars": [scenario.rail_bridge_train.positions[0]]}]
 	if scenario.has("test_speed_camera"):  # cameras only spawn at runtime; this adds one row client-side, no game rule changes
 		main.map_layer.get_script().test_speed_cameras = [[9999] + scenario["test_speed_camera"]]
 	if scenario.get("nature_profile",false): main.sim.state_received.connect(_nature_profile_state)
@@ -3008,6 +3010,8 @@ func _check_map(centre: Vector2) -> Array:
 	if scenario.has("street_target") or scenario.has("bollard_target"):missing.append_array(_urban_readiness(camera_3d,hud))
 	if scenario.get("nature_glb", false): missing.append_array(_nature_readiness(camera_3d,hud))
 	_counts = {"lamps_in_view": lamps, "buildings_in_view": buildings, "chunks": main.map_layer.chunk_count(), "scenery_in_view": seen}
+	if scenario.has("rail_bridge_train"):
+		missing.append_array(_rail_bridge_readiness())
 	if scenario.get("street_profile",false):
 		_counts["street_lamp_build_ms"]=_street_build_sections
 		_counts["street_lamps_loaded"]=main.map_layer._chunks.values().reduce(func(total,chunk):return total+chunk.street_lights.size()-chunk._broken.size(),0)
@@ -3081,7 +3085,38 @@ func _camp_pair_matches(faces:PackedVector3Array,wanted:PackedVector3Array)->boo
 
 func layer_3d_view():
 	return main.map_layer.buildings_3d
+
+
+## The coach fixture follows the production train renderer at two positions on
+## the real Oulu bridge; map and train visibility remain readiness requirements.
+func _rail_bridge_readiness() -> Array:
+	var missing := []
+	var fixture: Dictionary = scenario.rail_bridge_train
+	var join := MapMath.point(main.entities.origin, fixture.join[0], fixture.join[1])
+	var along := Vector2(cos(fixture.positions[0][2]), -sin(fixture.positions[0][2]))
+	var before: float = main.map_layer.rail_height(join - along * 0.1)
+	var after: float = main.map_layer.rail_height(join + along * 0.1)
+	if absf(before - after) > 0.05:
+		missing.append("bridge/ground support has a height step %.3f -> %.3f at %s" % [before, after, join])
+	var train: Array = main.entities.extra_trains[0].cars[0]
+	var at := MapMath.point(main.entities.origin, train[0], train[1])
+	var camera: Camera3D = layer_3d_view()._view.get_camera_3d()
+	var centre := Buildings3D.to_3d(at, main.map_layer.rail_height(at) + 1.6)
+	if not camera.is_position_in_frustum(centre):
+		missing.append("bridge coach is outside the camera")
+	var pixel := camera.unproject_position(centre)
+	var end := camera.unproject_position(centre + Vector3(cos(train[2]), 0, -sin(train[2])) * float(train[3]) * 0.5)
+	if pixel.distance_to(end) * 2.0 < 60.0:
+		missing.append("bridge coach is too small to inspect")
+	var support: float = main.map_layer.rail_height(join + along * 30.0)
+	if support < 1.0:
+		missing.append("real elevated rail deck is not loaded")
+	if absf(float(main.entities.last_pitch.get("train", 0.0))) > 0.25:
+		missing.append("bridge coach has excessive pitch")
+	_counts["rail_bridge"] = {"coach": train.duplicate(), "height": main.map_layer.rail_height(at), "pitch": main.entities.last_pitch.get("train", 0.0), "projected_length_px": pixel.distance_to(end) * 2.0}
+	return missing
 var _counts := {}
+var _rail_bridge_snapshots := []
 
 
 const PeopleStateBuffer := preload("res://state_buffer.gd")
@@ -3143,16 +3178,23 @@ func _finish() -> void:
 	set_process(false)  # awaits below: finish once
 	var path := out_dir.path_join("screenshot.png")
 	main.get_viewport().get_texture().get_image().save_png(path)
+	if scenario.has("rail_bridge_train"):
+		_rail_bridge_snapshots.append(_counts.get("rail_bridge", {}).duplicate(true))
 	if scenario.get("async_people", false):
 		_people_snapshots.append(_counts.get("people", {}).get("drawn", []).duplicate(true))
 		for ped in main.entities.extra_pedestrians:
 			if str(ped["id"]).begins_with("walker_"): ped["animation_time"] = _elapsed + float(scenario.get("second_shot_s", 0.17))
 	if scenario.has("second_shot_s"):  # motion check: the view a moment later, orbited by "second_shot_orbit_deg" (z-fighting is stable in a fixed view)
+		if scenario.has("rail_bridge_train"):
+			main.entities.extra_trains[0].cars = [scenario.rail_bridge_train.positions[1]]
 		if scenario.has("second_shot_orbit_deg"):
 			main.camera_modes.look(Vector2(-deg_to_rad(float(scenario["second_shot_orbit_deg"])), 0.0), 1.0)
 		await main.get_tree().create_timer(float(scenario["second_shot_s"])).timeout
 		var second_missing := check()
 		_measure_failures.append_array(second_missing)
+		if scenario.has("rail_bridge_train"):
+			_rail_bridge_snapshots.append(_counts.get("rail_bridge", {}).duplicate(true))
+			_counts["rail_bridge"]["captures"] = _rail_bridge_snapshots
 		if scenario.get("snow_visibility", false): _snow_snapshots.append(_snow_result())
 		if scenario.get("async_people", false):
 			_people_snapshots.append(_counts.get("people", {}).get("drawn", []).duplicate(true))

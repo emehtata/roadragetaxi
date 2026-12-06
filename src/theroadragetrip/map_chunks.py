@@ -32,7 +32,7 @@ from .shop_lights import opening_state, retail_hours
 _KINDS = ("roads", "railways", "waters", "water_lines", "buildings", "taxi_stands", "fuel_stations", "traffic_lights", "roadworks",
           "trees", "construction_fences", "bollards", "railings", "scenery_objects", "street_lights",
           # godot-16 (static_world.py)
-          "building_styles", "canopies", "rail_bridges", "rail_decks", "piers", "guardrails", "landuse", "traffic_islands",
+          "building_styles", "canopies", "rail_bridges", "rail_decks", "rail_bridge_ends", "piers", "guardrails", "landuse", "traffic_islands",
           "parking", "curbs", "crossings", "speed_bumps", "signs", "speed_cameras", "bus_stops", "labels", "level_roads",
           "canopy_heights", "floodlit", "rinks", "floodlight_poles", "soccer_pitches", "holiday_yards",
           "nightclubs", "attractions", "tennis_courts", "volleyball_courts", "shore_waves",
@@ -279,6 +279,12 @@ class ChunkIndex:
                 })
         rails = [rail for rail in world.railways if rail.kind != FERRY_KIND]  # a ferry route is no track
         bridge_parts = static_world.rail_bridge_parts(rails, world.ways)
+        # A deck ramps for 45 m (plus its 4 m flat end) in the client. Include
+        # endpoints in every neighbouring chunk that can sample that ramp.
+        for x, y in static_world.rail_bridge_ends(bridge_parts):
+            for ix in range(math.floor((x - 50) / self.size), math.floor((x + 50) / self.size) + 1):
+                for iy in range(math.floor((y - 50) / self.size), math.floor((y + 50) / self.size) + 1):
+                    self._chunk((ix, iy))["rail_bridge_ends"].append([x, y])
         for rail in rails:
             if len(rail.points_m) >= 2:  # a bridge track is drawn above the vehicles
                 self._add("rail_bridges" if rail.is_bridge else "railways", rail.points_m, _line(rail.points_m))

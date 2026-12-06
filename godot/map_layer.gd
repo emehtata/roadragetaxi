@@ -558,6 +558,7 @@ func deck_height(at: Vector2, layer: int, road := true) -> float:
 func rail_height(at: Vector2, ferry := false) -> float:
 	var grid := {}
 	var on_deck := false
+	var ends := PackedVector2Array()
 	for chunk in _chunks.values():
 		if chunk._bounds_rect.size == Vector2.ZERO or chunk._bounds_rect.has_point(at):
 			if not chunk.ground_heights.is_empty():
@@ -567,9 +568,13 @@ func rail_height(at: Vector2, ferry := false) -> float:
 					if Geometry2D.is_point_in_polygon(at, chunk._points(deck)):
 						on_deck = true
 						break
+		if chunk._bounds_rect.grow(Buildings3D.RAMP_M + 4.0).has_point(at):
+			ends.append_array(chunk.rail_bridge_ends)
 	if ferry:
 		return Buildings3D.surface_height(Buildings3D.AREAS_TOP_M, grid, at)
-	return (Buildings3D.DECK_M + Buildings3D.ground_height(grid, at)) if on_deck else Buildings3D.surface_height(Buildings3D.RAIL_M, grid, at)
+	if on_deck:
+		return Buildings3D.rail_deck_height(at, ends, grid) + Buildings3D.RAIL_M
+	return Buildings3D.surface_height(Buildings3D.RAIL_M, grid, at)
 
 
 func set_shop_lights(states: Dictionary) -> void:

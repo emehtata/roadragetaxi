@@ -3067,6 +3067,60 @@ static func deck_base(at: Vector2, layer: int, ends: PackedVector2Array, grid :=
 	return float(layer) * DECK_M * smoothstep(0.0, RAMP_M, nearest) + ground
 
 
+## The bridge deck's height used by trains and rail geometry. Track-specific
+## joins at the same XY can include both an elevated span and its ground approach.
+static func rail_deck_height(at: Vector2, ends: PackedVector2Array, grid := {}) -> float:
+	var ground := surface_height(RAIL_M, grid, at) - RAIL_M
+	var nearest := INF
+	for end in ends:
+		nearest = minf(nearest, at.distance_to(end))
+	# The buffered ballast polygon can extend beyond its track endpoint.
+	# Keep that end flat so entering the polygon cannot introduce a height step.
+	return ground + DECK_M * smoothstep(0.0, RAMP_M, maxf(0.0, nearest - 4.0))
+
+
+## Split long rail slabs before lifting them: triangulating just the polygon's
+## corners leaves one straight plane through the curved approach.
+static func _rail_deck(out: Dictionary, polygon: PackedVector2Array, ends: PackedVector2Array, grid := {}) -> void:
+	var indices := Geometry2D.triangulate_polygon(polygon)
+	var pending := []
+	for i in range(0, indices.size(), 3):
+		pending.append([polygon[indices[i]], polygon[indices[i + 1]], polygon[indices[i + 2]]])
+	while not pending.is_empty():
+		var tri: Array = pending.pop_back()
+		var longest := 0
+		for i in range(1, 3):
+			if tri[i].distance_squared_to(tri[(i + 1) % 3]) > tri[longest].distance_squared_to(tri[(longest + 1) % 3]):
+				longest = i
+		var a: Vector2 = tri[longest]
+		var b: Vector2 = tri[(longest + 1) % 3]
+		var c: Vector2 = tri[(longest + 2) % 3]
+		if a.distance_squared_to(b) > DECK_STEP_M * DECK_STEP_M:
+			var mid := (a + b) * 0.5
+			pending.append([a, mid, c])
+			pending.append([mid, b, c])
+			continue
+		var p := to_3d(a, rail_deck_height(a, ends, grid) - ground_height(grid, a))
+		var q := to_3d(b, rail_deck_height(b, ends, grid) - ground_height(grid, b))
+		var r := to_3d(c, rail_deck_height(c, ends, grid) - ground_height(grid, c))
+		if (q - p).cross(r - p).y > 0.0:
+			var swap := q
+			q = r
+			r = swap
+		_ground_push(out, "deck", p, q, r, BALLAST, Vector2.ZERO, Vector2.ZERO)
+	var winding := signf(_signed_area(polygon))
+	for i in polygon.size():
+		var a := polygon[i]
+		var b := polygon[(i + 1) % polygon.size()]
+		var pieces := maxi(1, ceili(a.distance_to(b) / DECK_STEP_M))
+		for k in pieces:
+			var p := a.lerp(b, float(k) / pieces)
+			var q := a.lerp(b, float(k + 1) / pieces)
+			var h0 := rail_deck_height(p, ends, grid) - ground_height(grid, p)
+			var h1 := rail_deck_height(q, ends, grid) - ground_height(grid, q)
+			_sloped_wall(out, p, q, 0.0, h0 - SLAB_M, h1 - SLAB_M, SLAB_M, BALLAST, Vector2((b - a).y, -(b - a).x) * winding)
+
+
 ## Clip the triangles of out[key] along the terrain mesh's creases (grid lines and NE-SW cell diagonals of
 ## `grid`), so each piece lies inside one terrain triangle; the per-vertex arrays in `extras` are interpolated.
 static func split_to_terrain(out: Dictionary, key: String, extras: Array, grid: Dictionary) -> void:
@@ -3259,13 +3313,21 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 		var ha := deck_base(rail[0], rail[2], ends)
 		var hb := deck_base(rail[1], rail[2], ends)
 		_sloped_wall(out, rail[0], rail[1], 0.06, ha, hb, GUARDRAIL_M, Color8(170, 172, 168))
-	for deck: PackedVector2Array in ground.get("rail_decks", []):  # a railway bridge: a slab at deck height, ballast on top
-		_raised_polygon_at(out, "deck", deck, DECK_M - SLAB_M, DECK_M, BALLAST)
+	var rail_ends: PackedVector2Array = ground.get("rail_bridge_ends", PackedVector2Array())
+	var rail_grid: Dictionary = ground.get("ground_heights", {})
+	for deck: PackedVector2Array in ground.get("rail_decks", []):
+		_rail_deck(out, deck, rail_ends, rail_grid)
 	for pier: PackedVector2Array in ground.get("piers", []):  # man_made=pier: a wood deck on posts (render only)
 		_pier(out, pier, Vector2.ZERO)
 	for line: PackedVector2Array in ground.get("rail_tracks", []):  # its rails, on the ballast
 		for i in line.size() - 1:
-			_sloped_strip(out, "deck", line[i], line[i + 1], 0.9, DECK_M + 0.03, DECK_M + 0.03, Color8(70, 66, 60), Vector2.ZERO, Vector2.ZERO)
+			var pieces := maxi(1, ceili(line[i].distance_to(line[i + 1]) / DECK_STEP_M))
+			for k in pieces:
+				var a := line[i].lerp(line[i + 1], float(k) / pieces)
+				var b := line[i].lerp(line[i + 1], float(k + 1) / pieces)
+				var h0 := rail_deck_height(a, rail_ends, rail_grid) - ground_height(rail_grid, a) + RAIL_M
+				var h1 := rail_deck_height(b, rail_ends, rail_grid) - ground_height(rail_grid, b) + RAIL_M
+				_sloped_strip(out, "deck", a, b, 0.9, h0, h1, Color8(70, 66, 60), Vector2.ZERO, Vector2.ZERO)
 	for canopy: Array in ground.get("canopies", []):  # [polygon, height]: a thin see-through roof on posts at its corners
 		var polygon: PackedVector2Array = canopy[0]
 		var height: float = canopy[1]

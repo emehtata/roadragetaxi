@@ -161,6 +161,24 @@ def piers_over_water(piers, waters) -> list:
     return rings
 
 
+def rail_bridge_ends(parts):
+    """Outer endpoints of connected elevated tracks, before chunk clipping.
+
+    A shared node in a chain is not an approach. Ground tracks do not define
+    deck heights: they may cross below a span or continue to a distant city.
+    """
+    at = {}
+    for index, line in enumerate(parts):
+        for x, y in line.coords:
+            at.setdefault((round(x, 1), round(y, 1)), set()).add(index)
+    ends = set()
+    for index, line in enumerate(parts):
+        for x, y in (line.coords[0], line.coords[-1]):
+            if len(at[(round(x, 1), round(y, 1))]) == 1 and line.coords[0] != line.coords[-1]:
+                ends.add((round(x, 2), round(y, 2)))
+    return sorted(ends)
+
+
 def rail_bridge_decks(railways, ways=(), bridge_parts=None):
     """Deck polygons (union of the bridge tracks' sleeper width + margin)
     for the rail bridges."""

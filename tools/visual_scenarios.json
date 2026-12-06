@@ -9014,6 +9014,61 @@
         "buildings_in_view": 1,
         "player_body": false
       }
+    },
+    {
+      "id": "train_bridge_oulu_approach",
+      "description": "A coach crosses the real Oulu rail bridge approach in two captured positions",
+      "why": "F12 screenshot_1796579862984999936: real ground track joins bridge track 710 at EPSG:3067 (428693.686,7212406.966); taxi pose is from its matching debug snapshot. The deterministic coach uses the production train renderer on the normally streamed deck.",
+      "city": "Oulu",
+      "pose": [
+        428676.777,
+        7212402.664,
+        -4.72309
+      ],
+      "box_km": 3.0,
+      "start_time": "2026-06-20T13:00",
+      "weather": "clear",
+      "cloud": 0.1,
+      "wetness": [
+        0,
+        0.05
+      ],
+      "sun_altitude_deg": [
+        20,
+        90
+      ],
+      "zoom": 1.0,
+      "measure_s": 1,
+      "second_shot_s": 0.5,
+      "server_args": [
+        "--osm-source=pbf",
+        "--no-auto-fetch"
+      ],
+      "requires": {
+        "train_models_in_view": 1
+      },
+      "rail_bridge_train": {
+        "join": [
+          428693.686,
+          7212406.966
+        ],
+        "positions": [
+          [
+            428696.62,
+            7212406.34,
+            -0.2094,
+            24.0,
+            "standard"
+          ],
+          [
+            428711.29,
+            7212403.22,
+            -0.2094,
+            24.0,
+            "standard"
+          ]
+        ]
+      }
     }
   ]
 }
