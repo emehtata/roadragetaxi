@@ -5,14 +5,35 @@ const B3 := preload('res://buildings_3d.gd')
 class Shell:
 	extends 'res://startup.gd'
 	var saves := 0
+	var delayed_save := ""
+	var pending_save := Callable()
+	var music_stops := 0
+	var time_remembers := 0
+	var server_stops := 0
+	var stalled_task := -1
+	var shutdown_started := 0
 	func _ready() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		get_tree().auto_accept_quit = false
 		_build_shell()
-	func _remember_game_time() -> void: pass  # fixture never writes player settings
+	func _remember_game_time() -> void: time_remembers += 1  # never writes player settings
+	func _stop_menu_music() -> void: music_stops += 1
+	func _stop_server() -> void:
+		server_stops += 1
+		super._stop_server()
+	func _cleanup() -> void:
+		super._cleanup()
+		if is_instance_valid(_game):
+			var retained: bool = stalled_task < 0 or _game.sim._parsing.values().has(stalled_task) or \
+				_game.map_layer.buildings_3d._person_jobs.values().any(func(job): return job[1] == stalled_task) or Chunk._lamp_orphans.has(stalled_task)
+			print('CLEANUP_COMPLETE music=', music_stops, ' time=', time_remembers, ' server=', server_stops, ' owner_alive=', _game.is_inside_tree(), ' task_retained=', retained)
+			if shutdown_started > 0: print('SHUTDOWN_ELAPSED_MS=', Time.get_ticks_msec() - shutdown_started)
 	func _can_save() -> bool: return true
 	func _save_game(done: Callable) -> void:
 		saves += 1
+		if delayed_save != "":
+			pending_save = done
+			return
 		await get_tree().process_frame
 		done.call(true)
 var failures := 0
@@ -20,10 +41,13 @@ func check(ok: bool, message: String) -> void:
 	if not ok:
 		failures += 1
 		printerr('FAIL: ', message)
-func _initialize() -> void: run.call_deferred()
+func _initialize() -> void:
+	print('FIXTURE_PID=', OS.get_process_id())
+	run.call_deferred()
 func game(shell: Shell) -> Node:
 	var node := preload('res://main.tscn').instantiate()
 	shell._game = node
+	node.shutdown_forced.connect(shell._cleanup)
 	shell.add_child(node)
 	node.set_process(false)
 	node.sim.set_process(false)
@@ -64,6 +88,7 @@ func pending_work(node: Node) -> Node:
 func test_stop_then_restart(shell: Shell) -> void:
 	var first := game(shell)
 	pending_work(first)
+	shell._stop_game()
 	await shell._stop_game()
 	await process_frame
 	check(not is_instance_valid(first), 'first game freed after workers retire')
@@ -110,11 +135,90 @@ func test_repeated_quit_and_pending_work(shell: Shell, mode: String) -> void:
 	else:
 		shell._discard_quit()
 		shell._discard_quit()
+func stalled_work(node: Node, kind: String) -> void:
+	var started := Semaphore.new()
+	var blocked := Semaphore.new()
+	var worker := func():
+		started.post()
+		blocked.wait()  # never released: the test requires OS process termination
+	var task := WorkerThreadPool.add_task(worker)
+	while not started.try_wait():
+		await process_frame
+	node.get_parent().stalled_task = task
+	if kind == 'combined':
+		node.sim._parsing[-2] = WorkerThreadPool.add_task(func(): OS.delay_msec(1500))
+		kind = 'person'
+	match kind:
+		'parse': node.sim._parsing[-1] = task
+		'person': node.map_layer.buildings_3d._person_jobs['stalled'] = [[{}], task]
+		'chunk':
+			var chunk := Chunk.new()
+			node.add_child(chunk)
+			chunk._building_task = task
+	node.tree_exiting.connect(func(): printerr('OWNER_DESTROYED'))
+func stalled_exit(shell: Shell, kind: String, path: String) -> void:
+	var node := game(shell)
+	await stalled_work(node, kind)
+	paused = path == 'paused'
+	shell.shutdown_started = Time.get_ticks_msec()
+	print('FINAL_QUIT_STARTED')
+	match path:
+		'window':
+			shell.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+			shell.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		'menu_stop':
+			shell._stop_game()
+			shell._stop_game()
+		'direct':
+			node.request_quit()
+			node.request_quit()
+		_:
+			shell._discard_quit()
+			shell._discard_quit()
+func delayed_save(shell: Shell, ack: String) -> void:
+	var node := game(shell)
+	shell.delayed_save = ack
+	paused = true
+	shell._confirm_quit()
+	shell._save_and_quit()
+	shell._save_and_quit()
+	await create_timer(3.2).timeout
+	check(not node._shutting_down and shell.saves == 1, 'save acknowledgement precedes shutdown deadline')
+	print('SAVE_PENDING_ALIVE')
+	if ack == 'success':
+		await stalled_work(node, 'parse')
+		print('SAVE_ACKNOWLEDGED')
+		print('FINAL_QUIT_STARTED')
+		shell.pending_save.call(true)
+	else:
+		if ack == 'failure':
+			shell.pending_save.call(false)
+			check(shell._pause_status.text == shell._t('save_failed'), 'failed save keeps retry choices')
+		else:
+			# The real save implementation resolves a missing ack with false after its timeout.
+			check(shell._quit_save_pending, 'missing acknowledgement stays pending')
+			shell.pending_save.call(false)
+		check(not shell._quit_save_pending and not node._shutting_down, 'failure does not start shutdown')
+		print('SAVE_RETRY_CANCEL_AVAILABLE')
+		print('FINAL_QUIT_STARTED')
+		shell._cancel_quit()
+		shell._quit_game()
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var mode := args[0] if not args.is_empty() else 'running'
 	var shell := Shell.new()
 	root.add_child(shell)
+	if mode != 'external' and OS.has_environment('RRT_SHUTDOWN_SERVER_PID'):
+		shell._server_pid = int(OS.get_environment('RRT_SHUTDOWN_SERVER_PID'))
+	if OS.has_environment('RRT_SHUTDOWN_STATUS_PATH'):
+		shell._startup_path = OS.get_environment('RRT_SHUTDOWN_STATUS_PATH')
+	if mode.begins_with('stalled_'):
+		var parts := mode.trim_prefix('stalled_').split('_', true, 1)
+		await stalled_exit(shell, parts[0], parts[1])
+		return
+	if mode.begins_with('save_delayed_'):
+		await delayed_save(shell, mode.trim_prefix('save_delayed_'))
+		return
 	if mode == 'owned':
 		shell._server_pid = int(OS.get_environment('RRT_SHUTDOWN_SERVER_PID'))
 	if mode in ['owned', 'external']:

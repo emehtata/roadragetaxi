@@ -47,6 +47,7 @@ var _start_time := {}  # the gig start (year, month, day, hour, minute): now, ea
 var _quit_save_pending := false
 var _quitting := false
 var _stopping_game := false
+signal game_stopped
 var _cleanup_done := false
 var _pause_status: Label  # the pause menu's line under its title: "Saving…", "Saved"
 const THUMBS := "user://save_thumbs"  # NAME.png: the game as it was when the slot was saved
@@ -1369,6 +1370,7 @@ func _start(mode: String, skip_pbf_offer := false) -> void:
 	_game.get_node("SimClient").port = _port  # before add_child: connect only to our server
 	_game.get_node("SimClient").connection_changed.connect(_server_connected)
 	_game.summary_action.connect(_career_summary_action)
+	_game.shutdown_forced.connect(_cleanup)
 	add_child(_game)
 	move_child(_game, 1)
 	_loading = true
@@ -1665,7 +1667,9 @@ func _quit_game() -> void:
 	_quitting = true
 	_loading = false
 	if is_instance_valid(_game):
-		await _game.shutdown()
+		if not await _game.shutdown():
+			_game.force_quit()
+			return
 	_cleanup()
 	get_tree().quit()
 
@@ -1814,14 +1818,19 @@ func _career_summary_action(next_city: bool) -> void:
 
 
 func _stop_game() -> void:
-	if _stopping_game or _quitting:
+	if _stopping_game:
+		await game_stopped
+		return
+	if _quitting:
 		return
 	_stopping_game = true
-	_remember_game_time()
 	_loading = false
 	get_tree().paused = false
 	if is_instance_valid(_game):
-		await _game.shutdown()
+		if not await _game.shutdown():
+			_game.force_quit()
+			return
+		_remember_game_time()
 		_game.queue_free()
 		_game = null
 	_stop_server()
@@ -1829,6 +1838,7 @@ func _stop_game() -> void:
 	_back.visible = true
 	_stopping_game = false
 	_main_menu()
+	game_stopped.emit()
 
 
 func _unhandled_input(event: InputEvent) -> void:

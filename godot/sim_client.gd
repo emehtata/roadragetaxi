@@ -162,7 +162,8 @@ func drop_connection() -> void:
 
 ## Stop reconnecting and retire parse workers before the owner is destroyed. StreamPeerTCP's
 ## destructor is not a reliable substitute on Windows after a live exchange.
-func close_connection() -> void:
+func close_connection(deadline_msec := -1) -> bool:
+	if deadline_msec < 0: deadline_msec = Time.get_ticks_msec() + 3000
 	_closing = true
 	_chunk_generations.clear()
 	_peer.disconnect_from_host()
@@ -174,8 +175,11 @@ func close_connection() -> void:
 			if WorkerThreadPool.is_task_completed(task):
 				WorkerThreadPool.wait_for_task_completion(task)
 				_parsing.erase(generation)
+		if not _parsing.is_empty() and Time.get_ticks_msec() >= deadline_msec:
+			return false
 		await get_tree().process_frame
 	await get_tree().process_frame
+	return true
 
 
 ## A player command: the simulation validates and applies it.

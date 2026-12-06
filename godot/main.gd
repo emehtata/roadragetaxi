@@ -166,31 +166,57 @@ var moon_grey := WorldEnvironment.new()  # desaturates the world (canvas layers 
 
 
 signal shutdown_finished
+signal shutdown_forced  # launcher cleanup runs before an emergency process exit
 var _shutting_down := false
 var _shutdown_done := false
+var _shutdown_ok := false
 
 
-func shutdown() -> void:
+func shutdown() -> bool:
 	if _shutting_down:
 		if not _shutdown_done:
 			await shutdown_finished
-		return
+		return _shutdown_ok
 	_shutting_down = true
+	var deadline := Time.get_ticks_msec() + 3000
 	process_mode = Node.PROCESS_MODE_DISABLED
 	MapChunk.quitting = true
+	var people = map_layer.buildings_3d
+	if people != null: people._closing = true
 	# Keep owners in the tree while workers finish; freeing captured lambdas can deadlock.
 	for child in find_children("*", "", true, false):
 		if child is MapChunk:
 			child.stop_workers()
-	await sim.close_connection()
-	if map_layer.buildings_3d != null:
-		await map_layer.buildings_3d.stop_workers()
-	while not MapChunk._lamp_orphans.is_empty():
-		MapChunk._reap_lamps(MapChunk._lamp_orphans)
-		await get_tree().process_frame
-	await get_tree().process_frame  # retire deferred results before destroying owners
+	var phase := "parse"
+	var drained := await sim.close_connection(deadline)
+	if drained and people != null:
+		phase = "person"
+		drained = await people.stop_workers(deadline)
+	if drained:
+		phase = "chunk"
+		while not MapChunk._lamp_orphans.is_empty():
+			MapChunk._reap_lamps(MapChunk._lamp_orphans)
+			if not MapChunk._lamp_orphans.is_empty() and Time.get_ticks_msec() >= deadline:
+				drained = false
+				break
+			await get_tree().process_frame
+	if drained:
+		await get_tree().process_frame  # retire deferred results before destroying owners
+	else:
+		printerr("SHUTDOWN_TIMEOUT phase=", phase, " parse_tasks=", sim._parsing.values(),
+			" person_tasks=", people._person_jobs.values().map(func(job): return job[1]) if people != null else [],
+			" chunk_tasks=", MapChunk._lamp_orphans)
+	_shutdown_ok = drained
 	_shutdown_done = true
 	shutdown_finished.emit()
+	return _shutdown_ok
+
+
+func force_quit() -> void:
+	# WorkerThreadPool cannot cancel tasks; bypass tree destruction with live owners intact.
+	shutdown_forced.emit()
+	if OS.kill(OS.get_process_id()) != OK:
+		OS.crash("Could not terminate after worker shutdown timeout")
 
 
 func request_quit(code := 0) -> void:
@@ -2069,21 +2095,4 @@ func _finish(report: Dictionary) -> void:
 		return
 	_selftest_finishing = true
 	print("SELFTEST ", JSON.stringify(report))
-	await sim.close_connection()
-	await _settle_chunk_workers(10.0)
-	await get_tree().process_frame
-	await get_tree().process_frame
 	request_quit(0 if report.get("ok", false) else 1)
-
-
-func _settle_chunk_workers(timeout_s: float) -> void:
-	var deadline := Time.get_ticks_msec() + int(timeout_s * 1000.0)
-	while Time.get_ticks_msec() < deadline:
-		var pending := false
-		for chunk in map_layer._chunks.values():
-			if chunk._building_task >= 0 or chunk._forest_task >= 0 or chunk._lamp_task >= 0:
-				pending = true
-				break
-		if not pending:
-			return
-		await get_tree().process_frame

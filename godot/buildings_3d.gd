@@ -683,7 +683,8 @@ func _enter_tree() -> void:
 	current = self
 
 
-func stop_workers() -> void:
+func stop_workers(deadline_msec := -1) -> bool:
+	if deadline_msec < 0: deadline_msec = Time.get_ticks_msec() + 3000
 	_closing = true
 	while not _person_jobs.is_empty():
 		for key in _person_jobs.keys():
@@ -691,7 +692,10 @@ func stop_workers() -> void:
 			if WorkerThreadPool.is_task_completed(task):
 				WorkerThreadPool.wait_for_task_completion(task)
 				_person_jobs.erase(key)
+		if not _person_jobs.is_empty() and Time.get_ticks_msec() >= deadline_msec:
+			return false
 		await get_tree().process_frame
+	return true
 
 
 func _exit_tree() -> void:
