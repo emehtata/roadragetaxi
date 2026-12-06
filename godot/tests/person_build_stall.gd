@@ -3,6 +3,7 @@
 extends SceneTree
 
 const B3 := preload("res://buildings_3d.gd")
+const Entities := preload("res://entity_layer.gd")
 var failed := false
 
 
@@ -38,12 +39,82 @@ func run() -> void:
 			break
 		await create_timer(0.01).timeout
 	check(shown == 12, "after the workers finish %d of 12 people are drawn" % shown)
+	await advancing_gait_visibility(renderer)
+	await cold_cache_and_restart(renderer)
 	B3.defer_builds = false
 	for job in renderer._person_jobs.values():  # no worker left running on the freed renderer
 		WorkerThreadPool.wait_for_task_completion(job[1])
 	renderer.free()
 	print("Person build stall: ", "FAIL" if failed else "ok")
 	quit(1 if failed else 0)
+
+
+func advancing_gait_visibility(renderer: Node) -> void:
+	# Give each cold look one completed body, then advance to unseen walk/run phases.
+	var looks := [Color.YELLOW, Color.BLUE, Color.GREEN]
+	for frame in 400:
+		renderer.begin_cars()
+		for k in looks.size():
+			renderer.person(Vector2(k, 0), 0.0, looks[k], "walk_0", 1.0, "", 0.0, k)
+		var shown: int = renderer._cars_used
+		renderer.end_cars()
+		if shown == looks.size(): break
+		await create_timer(0.005).timeout
+	var meshes := [{}, {}]
+	var missing := 0
+	var worst := 0
+	for frame in 180:
+		renderer.begin_cars()
+		var started := Time.get_ticks_usec()
+		for k in looks.size():  # ambient walker, on-foot NPC driver and player
+			var ped := Entities.player_walker({"speed": 1.4 if frame < 90 else 3.0})
+			var pose := Entities.person_pose(ped, frame / 60.0)
+			renderer.person(Vector2(k + frame * 0.02, 0), 0.0, looks[k], pose, 1.0, "", 0.0, k)
+		worst = maxi(worst, Time.get_ticks_usec() - started)
+		if renderer._cars_used != looks.size(): missing += 1
+		for k in renderer._cars_used:
+			var row: Array = renderer._car_nodes[k]
+			check(Vector2(row[0].position.x, row[0].position.z).distance_to(Vector2(k + frame * 0.02, 0)) < 0.001, "walking body follows its current position")
+			check(row[0].visible and row[0].mesh.get_surface_count() > 0, "drawn walking body has a visible nonempty mesh")
+			meshes[0 if frame < 90 else 1][row[0].mesh.get_instance_id()] = true
+		renderer.end_cars()
+		await create_timer(0.005).timeout
+	check(missing == 0, "advancing walking/running gait lost bodies on %d frames" % missing)
+	for gait in 2:
+		check(meshes[gait].size() >= 18, "all six %s phases publish for each look (%d seen)" % ["walk" if gait == 0 else "run", meshes[gait].size()])
+	check(worst < 16000, "advancing gait never builds synchronously (%.1f ms)" % (worst / 1000.0))
+	for frame in 100:  # no look is requested again: obsolete gait work still retires fairly
+		renderer.begin_cars()
+		renderer.end_cars()
+		if renderer._person_jobs.is_empty(): break
+		await create_timer(0.005).timeout
+	check(renderer._person_jobs.is_empty(), "completed work publishes even after its exact gait stops being requested")
+
+
+func cold_cache_and_restart(renderer: Node) -> void:
+	var retained := B3._car_meshes.duplicate()
+	# A full shared cache must not erase every other person's completed pose.
+	var sample: Array = B3._car_meshes.values()[0]
+	for i in 1025: B3._car_meshes["old-look-%d" % i] = sample
+	renderer.begin_cars()
+	renderer.person(Vector2.ZERO, 0.0, Color.PURPLE, "run_5")
+	renderer.end_cars()
+	check(B3._car_meshes.size() >= 1024, "cache turnover preserves completed bodies instead of clearing all %d looks" % retained.size())
+	await renderer.stop_workers()
+	var next := B3.new()
+	root.add_child(next)
+	B3._car_meshes.clear()
+	var shown := 0
+	for frame in 400:
+		next.begin_cars()
+		next.person(Vector2.ZERO, 0.0, Color.YELLOW, Entities.person_pose({"speed": 3.0}, frame / 60.0))
+		shown += next._cars_used
+		next.end_cars()
+		await create_timer(0.005).timeout
+		if shown > 60: break
+	check(shown > 60, "cold second renderer publishes advancing gait")
+	await next.stop_workers()
+	next.free()
 
 
 func _initialize() -> void:

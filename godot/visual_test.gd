@@ -682,6 +682,10 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if scenario.get("nature_profile",false): main.wildlife.animals.clear()
 	_elapsed += delta
+	if scenario.get("async_people", false):
+		for ped in main.entities.extra_pedestrians:
+			if str(ped["id"]).begins_with("walker_"):
+				ped["animation_time"] = _elapsed
 	if scenario.has("bench_sitter") and not main.entities.extra_pedestrians.any(func(p): return p["id"] == "bench_sitter"):
 		_seat_bench_sitter()
 	if scenario.has("animals") and not _animals_placed:
@@ -1162,7 +1166,7 @@ func _place_animals() -> void:
 		if row[0] in ["rider", "walker"]:
 			riders.append({"id": "%s_%d" % [row[0], riders.size()], "x": float(row[1]), "y": float(row[2]), "heading": float(row[3]),
 				"animation_state": "riding" if row[0] == "rider" else "walking", "color": [40, 70, 140], "radius_m": 0.45})
-			if row[0] == "walker":
+			if row[0] == "walker" and not scenario.get("async_people", false):
 				riders[-1]["pose"] = "walk_2"  # held mid-stride (a high-swing phase)
 			if row.size() > 4:
 				riders[-1]["costume"] = row[4]  # optional 5th field: "santa" / "elf"
@@ -1899,7 +1903,7 @@ func check() -> Array:
 	var wet: Array = scenario.get("wetness", [0.0, 1.0])
 	if not (float(weather.get("wetness", -1.0)) >= wet[0] and float(weather.get("wetness", -1.0)) <= wet[1]):
 		missing.append("road wetness %.2f, the scenario needs %s" % [float(weather.get("wetness", -1.0)), wet])
-	if driving:
+	if driving and not scenario.get("async_people", false):
 		return missing
 	var fare_target: Dictionary = main.entities.current_target(main.entities.shown_state()) if scenario.get("camera_target", false) else {}
 	if scenario.get("camera_target", false) and fare_target.is_empty():
@@ -2064,6 +2068,8 @@ func check() -> Array:
 			missing.append("HUD notice with \"%s\" not shown" % scenario["requires"]["notice_contains"])
 		elif not main.get_viewport().get_visible_rect().encloses(notice.get_global_rect()):
 			missing.append("HUD notice clipped by the screen edge")
+	if scenario.get("async_people", false):
+		missing.append_array(_people_readiness())
 	return missing
 
 
@@ -3078,6 +3084,52 @@ func layer_3d_view():
 var _counts := {}
 
 
+const PeopleStateBuffer := preload("res://state_buffer.gd")
+var _people_meshes := {}
+var _people_snapshots := []
+
+
+func _people_readiness() -> Array:
+	var missing := []
+	var layer = layer_3d_view()
+	if layer == null or main.entities._frame.is_empty(): return ["person renderer not ready"]
+	var camera: Camera3D = layer._view.get_camera_3d()
+	var frame: Dictionary = main.entities._frame
+	var targets := []
+	if scenario.get("requires", {}).get("player_body", false):
+		if not frame["a"].get("on_foot", false): return ["player has not left the taxi"]
+		var walker: Dictionary = frame["a"].get("player_pedestrian", {})
+		var point := PeopleStateBuffer.blend(walker, frame["b"].get("player_pedestrian", walker), frame["t"], main.entities.origin)
+		targets.append(["player", Vector2(point.x, point.y), int(walker.get("layer", 0))])
+	for row in scenario.get("animals", []):
+		if row[0] == "walker": targets.append(["walker", MapMath.point(main.entities.origin, row[1], row[2]), 0])
+	var records := []
+	for target in targets:
+		var found := false
+		var rejected := "no submitted body"
+		for row in layer._car_nodes.slice(0, layer._cars_used):
+			var node: MeshInstance3D = row[0]
+			if Vector2(node.position.x, node.position.z).distance_to(target[1]) > 0.1: continue
+			if node.material_override != Buildings3D._shared["organic"] or node.mesh == null or node.mesh.get_surface_count() == 0: continue
+			rejected = "body hidden by visibility or camera layer"
+			if not node.is_visible_in_tree() or node.layers & camera.cull_mask == 0: continue
+			var expected_y: float = main.map_layer.deck_height(target[1], target[2]) + Buildings3D.ROAD_M + 0.016
+			rejected = "body height %.3f, expected road surface %.3f" % [node.position.y, expected_y]
+			if absf(node.position.y - expected_y) > 0.1: continue
+			var centre: Vector3 = node.global_transform * node.mesh.get_aabb().get_center()
+			rejected = "body outside camera frustum"
+			if not camera.is_position_in_frustum(centre): continue
+			var mesh_id := node.mesh.get_instance_id()
+			_people_meshes[mesh_id] = true
+			records.append({"kind": target[0], "mesh": mesh_id, "position": [node.position.x, node.position.y, node.position.z], "pixel": [camera.unproject_position(centre).x, camera.unproject_position(centre).y]})
+			found = true
+			break
+		if not found: missing.append("%s has no nonempty visible person mesh at its current position and layer: %s" % [target[0], rejected])
+	_counts["people"] = {"deferred_builds": Buildings3D.defer_builds, "drawn": records, "distinct_gait_meshes": _people_meshes.size(), "captures": _people_snapshots}
+	if not Buildings3D.defer_builds: missing.append("person regression must use asynchronous builds")
+	return missing
+
+
 func _finish() -> void:
 	set_process(false)
 	if scenario.get("indoor_hint", {}).has("furniture_kinds"):
@@ -3091,6 +3143,10 @@ func _finish() -> void:
 	set_process(false)  # awaits below: finish once
 	var path := out_dir.path_join("screenshot.png")
 	main.get_viewport().get_texture().get_image().save_png(path)
+	if scenario.get("async_people", false):
+		_people_snapshots.append(_counts.get("people", {}).get("drawn", []).duplicate(true))
+		for ped in main.entities.extra_pedestrians:
+			if str(ped["id"]).begins_with("walker_"): ped["animation_time"] = _elapsed + float(scenario.get("second_shot_s", 0.17))
 	if scenario.has("second_shot_s"):  # motion check: the view a moment later, orbited by "second_shot_orbit_deg" (z-fighting is stable in a fixed view)
 		if scenario.has("second_shot_orbit_deg"):
 			main.camera_modes.look(Vector2(-deg_to_rad(float(scenario["second_shot_orbit_deg"])), 0.0), 1.0)
@@ -3098,6 +3154,10 @@ func _finish() -> void:
 		var second_missing := check()
 		_measure_failures.append_array(second_missing)
 		if scenario.get("snow_visibility", false): _snow_snapshots.append(_snow_result())
+		if scenario.get("async_people", false):
+			_people_snapshots.append(_counts.get("people", {}).get("drawn", []).duplicate(true))
+			if _people_snapshots[0].map(func(p): return p.mesh) == _people_snapshots[1].map(func(p): return p.mesh):
+				_measure_failures.append("person meshes did not change between gait captures")
 		if second_missing.is_empty():
 			main.get_viewport().get_texture().get_image().save_png(out_dir.path_join("screenshot_2.png"))
 	var rejections := await _spawn_rejections()

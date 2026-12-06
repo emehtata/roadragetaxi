@@ -8969,6 +8969,51 @@
     {"id": "stall_drive_tile_cross", "description": "40 s drive along a Helsinki city-centre street with a 1 km start box; records client STALL and WAIT lines", "why": "windshield_city_day pose with a 1 km start box and auto-fetch on; the tile-merge requirement holds only if the taxi leaves the box and tiles merge during the drive (tile edge distance from this pose not verified).", "city": "Helsinki", "pose": [385325.8, 6671757.1, 0.59], "weather": "clear", "cloud": 0.1, "wetness": [0.0, 0.05], "zoom": 1.0, "requires": {}, "drive_s": 40, "lane_assist": true, "record_stalls": true, "camera": "third", "seed": 1, "start_time": "2026-06-20T13:00", "sun_altitude_deg": [40, 90], "box_km": 1.0, "require_tile_merge": true},
     {"id": "stall_drive_city_night", "description": "40 s drive along a Helsinki city-centre street by night; records client STALL and WAIT lines", "why": "Same windshield_city_day pose at night.", "city": "Helsinki", "pose": [385325.8, 6671757.1, 0.59], "weather": "clear", "cloud": 0.1, "wetness": [0.0, 0.05], "zoom": 1.0, "requires": {}, "drive_s": 40, "lane_assist": true, "record_stalls": true, "camera": "third", "seed": 1, "start_time": "2026-10-20T22:30", "sun_altitude_deg": [-90, -12]},
     {"id": "stall_drive_city_road", "description": "10 s third-person drive along a city-centre street in Helsinki; records client STALL and WAIT lines and the server Tick ms lines", "why": "Stall measurement on the windshield_city_day city-centre street pose (real Helsinki map data).", "city": "Helsinki", "pose": [385325.8, 6671757.1, 0.59], "start_time": "2026-06-20T13:00", "weather": "clear", "cloud": 0.1, "wetness": [0.0, 0.05], "sun_altitude_deg": [40, 90], "zoom": 1.0, "camera": "third", "server_args": ["--no-auto-fetch"], "drive_s": 10, "requires": {"buildings_in_view": 3}, "lane_assist": true, "record_stalls": true, "seed": 1},
-    {"id": "oulu_tall_residential_parts", "extends": "oulu_pier", "description": "Tall Oulu apartment block whose outline holds two building:part volumes (16 m and 30 m): lower storeys must not flicker", "why": "docs/specs/building-part-zfight.md: the cached Oulu map has an apartments outline with two building:part volumes sharing its walls; the outline is no longer drawn, so one wall colour per part.", "pose": [427453.0, 7215462.0, 0.59], "second_shot_s": 0.5, "second_shot_orbit_deg": 12, "start_time": "2026-06-20T15:39", "sun_altitude_deg": [20, 90], "engine_args": ["--rendering-method", "forward_plus", "--rendering-driver", "vulkan"], "requires": {"buildings_in_view": 3}}
+    {"id": "oulu_tall_residential_parts", "extends": "oulu_pier", "description": "Tall Oulu apartment block whose outline holds two building:part volumes (16 m and 30 m): lower storeys must not flicker", "why": "docs/specs/building-part-zfight.md: the cached Oulu map has an apartments outline with two building:part volumes sharing its walls; the outline is no longer drawn, so one wall colour per part.", "pose": [427453.0, 7215462.0, 0.59], "second_shot_s": 0.5, "second_shot_orbit_deg": 12, "start_time": "2026-06-20T15:39", "sun_altitude_deg": [20, 90], "engine_args": ["--rendering-method", "forward_plus", "--rendering-driver", "vulkan"], "requires": {"buildings_in_view": 3}},
+    {
+      "id": "walking_people_async_top",
+      "extends": "walk_figure_sprint_top_down_day",
+      "description": "Cold asynchronous person meshes through changing gait: top",
+      "why": "Uses the sourced walk_figure_sprint_top_down_day place and camera; requires the actual visible body at its current position, with two gait captures.",
+      "async_people": true,
+      "second_shot_s": 0.17,
+      "measure_s": 2,
+      "requires": {
+        "buildings_in_view": 1,
+        "player_body": true
+      }
+    },
+    {
+      "id": "walking_people_async_chase",
+      "extends": "walk_chase_1",
+      "description": "Cold asynchronous person meshes through changing gait: chase",
+      "why": "Uses the sourced walk_chase_1 place and camera; requires the actual visible body at its current position, with two gait captures.",
+      "async_people": true,
+      "second_shot_s": 0.17,
+      "measure_s": 2,
+      "requires": {
+        "buildings_in_view": 1,
+        "player_body": true
+      },
+      "walk": {
+        "s": 1.5,
+        "forward": 1.0,
+        "min_m": 1.0,
+        "keep": true
+      }
+    },
+    {
+      "id": "walking_people_async_npc",
+      "extends": "pedestrian_comic_closeup_day",
+      "description": "Cold asynchronous person meshes through changing gait: npc",
+      "why": "Uses the sourced pedestrian_comic_closeup_day place and camera; requires the actual visible body at its current position, with two gait captures.",
+      "async_people": true,
+      "second_shot_s": 0.17,
+      "measure_s": 2,
+      "requires": {
+        "buildings_in_view": 1,
+        "player_body": false
+      }
+    }
   ]
 }

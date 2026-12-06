@@ -580,7 +580,7 @@ static var current = null  # the live 3D layer, for the entity layer
 static var defer_builds := false  # live play: new person looks build off the main thread (tests keep them synchronous)
 var _closing := false
 var _person_jobs := {}  # look key -> [job, worker task] of a person mesh being built
-var _built_this_frame := false
+var _person_meshes := {}  # appearance -> last completed pose, kept visible while the next gait builds
 static var _car_meshes := {}  # [body, shadow caster] meshes by look
 var _cars_root: Node3D
 var _car_nodes: Array = []  # pooled [body, caster] instances
@@ -951,7 +951,14 @@ static func vehicle_model_kind(kind: String, id) -> String:
 
 func begin_cars() -> void:
 	_cars_used = 0
-	_built_this_frame = false
+	# Publish in submission order even after a walking person has changed pose.
+	if not _closing and not _person_jobs.is_empty():
+		var key: String = _person_jobs.keys()[0]
+		var job: Array = _person_jobs[key]
+		if WorkerThreadPool.is_task_completed(job[1]):
+			Perf.wait("buildings_3d.gd:person", job[1])
+			_cache_body(key, job[0][0], true)
+			_person_jobs.erase(key)
 	for kind in _model_used:
 		_model_used[kind] = 0
 	_puffs_used = 0
@@ -1318,38 +1325,36 @@ static func _bike_lamps(out: Dictionary, hl: float, lamps: int, rear_y := 0.72) 
 ## built once per look (`key`) by `build` (car_arrays-style arrays), placed
 ## on the road at `at` facing `heading`, `elevation` up (a deck), rolled
 ## `roll` about its length (fallen over).
-func place_body(key: String, build: Callable, at: Vector2, heading: float, elevation := 0.0, roll := 0.0, organic := false, tilt := Vector2.ZERO) -> void:
+func place_body(key: String, build: Callable, at: Vector2, heading: float, elevation := 0.0, roll := 0.0, organic := false, tilt := Vector2.ZERO, fallback: Mesh = null) -> void:
 	if _closing: return
 	if not _car_meshes.has(key):
-		if _car_meshes.size() > 1024:  # ponytail: drop the whole cache, an LRU if colours ever vary per frame
-			_car_meshes.clear()
-		var arrays: Dictionary
-		if defer_builds and organic:  # a person: the arrays on a worker, the body shown once ready (one mesh upload a frame)
+		if defer_builds and organic:
 			if not _person_jobs.has(key):
 				var job := [{}]
 				_person_jobs[key] = [job, WorkerThreadPool.add_task(func() -> void: job[0] = build.call())]
-			var task: int = _person_jobs[key][1]
-			if _built_this_frame or not WorkerThreadPool.is_task_completed(task):
-				return
-			Perf.wait("buildings_3d.gd:1320", task)
-			arrays = _person_jobs[key][0][0]
-			_person_jobs.erase(key)
-			_built_this_frame = true
 		else:
-			arrays = build.call()
-		_car_meshes[key] = [_mesh(arrays["verts"], arrays["colors"], arrays["roof_mask"], PackedVector2Array(), PackedFloat32Array(), arrays["part"], organic)]
+			_cache_body(key, build.call(), organic)
+	var mesh: Mesh = _car_meshes[key][0] if _car_meshes.has(key) else fallback
+	if mesh == null: return
 	if _cars_used == _car_nodes.size():
-		var body := _instance(_car_meshes[key][0], _shared.get("car", _shared["material"]), LAYER_BUILDINGS)
+		var body := _instance(mesh, _shared.get("car", _shared["material"]), LAYER_BUILDINGS)
 		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		_cars_root.add_child(body)
 		_car_nodes.append([body])
 	var place := Transform3D(Basis(Vector3.UP, heading) * Basis(Vector3.BACK, tilt.x) * Basis(Vector3.RIGHT, tilt.y) * Basis(Vector3.RIGHT, roll), to_3d(at, ROAD_M + 0.016 + elevation))
 	var node: MeshInstance3D = _car_nodes[_cars_used][0]
-	node.mesh = _car_meshes[key][0]
+	node.mesh = mesh
 	node.material_override = _shared.get("organic" if organic else "car", _shared.get("car", _shared["material"]))
 	node.transform = place
 	node.visible = true
 	_cars_used += 1
+
+
+static func _cache_body(key: String, arrays: Dictionary, organic: bool) -> void:
+	_car_meshes[key] = [_mesh(arrays["verts"], arrays["colors"], arrays["roof_mask"], PackedVector2Array(), PackedFloat32Array(), arrays["part"], organic)]
+	# Evict one old look at a time; clearing every gait makes a walking crowd disappear.
+	while _car_meshes.size() > 1024:
+		_car_meshes.erase(_car_meshes.keys()[0])
 
 
 func end_cars() -> void:
@@ -1619,10 +1624,15 @@ static func vehicle_arrays(kind: String, length: float, width: float, color: Col
 func person(at: Vector2, heading: float, clothing: Color, pose: String, scale := 1.0, costume := "", elevation := 0.0,
 		variant := 0, winter := false, beard := 0, cart := false) -> void:
 	var detail := 0 if at.distance_to(windshield_at if windshield_on else view_centre) > 40.0 else 1
-	var key := "p|%s|%s|%.2f|%s|%d|%d|%d|%d|%d" % [clothing.to_html(false), pose, scale, costume, variant, int(winter), detail, beard, int(cart)]
+	var look := "p|%s|%.2f|%s|%d|%d|%d|%d|%d" % [clothing.to_html(false), scale, costume, variant, int(winter), detail, beard, int(cart)]
+	var key := look + "|" + pose
+	if _car_meshes.has(key):
+		_person_meshes[look] = _car_meshes[key][0]
+		if _person_meshes.size() > 1024:
+			_person_meshes.erase(_person_meshes.keys()[0])
 	var lying := pose == "lying"
 	place_body(key, func() -> Dictionary: return person_arrays(clothing, pose, scale, costume, variant, winter, detail, beard, cart), at, heading,
-		elevation + (0.2 * scale if lying else 0.0), PI / 2.0 if lying else 0.0, true)
+		elevation + (0.2 * scale if lying else 0.0), PI / 2.0 if lying else 0.0, true, Vector2.ZERO, _person_meshes.get(look))
 
 
 func animal(at: Vector2, heading: float, species: String, color: Color, pose: String, size := 1.0, elevation := 0.0) -> void:
