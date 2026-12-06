@@ -203,6 +203,41 @@ func delayed_save(shell: Shell, ack: String) -> void:
 		print('FINAL_QUIT_STARTED')
 		shell._cancel_quit()
 		shell._quit_game()
+func direct_quit_code(shell: Shell) -> void:
+	var node := game(shell)
+	pending_work(node)
+	print('DIRECT_QUIT_CODE=23')
+	print('FINAL_QUIT_STARTED')
+	node.request_quit(23)
+	node.request_quit(23)
+func orphan_reap(shell: Shell) -> void:
+	var node := game(shell)
+	var chunk := Chunk.new()
+	node.add_child(chunk)
+	var started := Semaphore.new()
+	var release := Semaphore.new()
+	var task := WorkerThreadPool.add_task(func():
+		started.post()
+		release.wait())
+	chunk._building_task = task
+	while not started.try_wait():
+		await process_frame
+	chunk.free()  # its worker outlives the removed chunk, with no new lamp build
+	check(Chunk._lamp_orphans.has(task), 'removed chunk retains its running task')
+	node._process(0.0)
+	var live_retained := Chunk._lamp_orphans.has(task)
+	check(live_retained, 'ordinary frame cleanup retains an incomplete orphan')
+	release.post()
+	node.set_process(true)
+	var deadline := Time.get_ticks_msec() + 2000
+	while Chunk._lamp_orphans.has(task) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	node.set_process(false)
+	var complete := not Chunk._lamp_orphans.has(task)
+	check(complete, 'ordinary frame cleanup reaps the completed orphan without a lamp rebuild')
+	print('ORPHAN_REAP complete=', complete, ' live_retained=', live_retained)
+	print('FINAL_QUIT_STARTED')
+	node.request_quit(1 if failures else 0)
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var mode := args[0] if not args.is_empty() else 'running'
@@ -218,6 +253,12 @@ func run() -> void:
 		return
 	if mode.begins_with('save_delayed_'):
 		await delayed_save(shell, mode.trim_prefix('save_delayed_'))
+		return
+	if mode == 'direct_code':
+		direct_quit_code(shell)
+		return
+	if mode == 'orphan_reap':
+		await orphan_reap(shell)
 		return
 	if mode == 'owned':
 		shell._server_pid = int(OS.get_environment('RRT_SHUTDOWN_SERVER_PID'))

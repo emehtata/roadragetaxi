@@ -89,6 +89,10 @@ static var ready_refreshes: Array[WeakRef] = []
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:  # light nodes of a chunk without lights never joined the tree
 		_dead[0] = true
+		for t in _lamp_tasks:
+			if not WorkerThreadPool.is_task_completed(t): print("QUIT chunk_predelete kind=lamp id=", t)
+		if _building_task >= 0 and not WorkerThreadPool.is_task_completed(_building_task): print("QUIT chunk_predelete kind=building id=", _building_task)
+		if _forest_task >= 0 and not WorkerThreadPool.is_task_completed(_forest_task): print("QUIT chunk_predelete kind=forest id=", _forest_task)
 		if _building_task >= 0: _lamp_orphans.append(_building_task)  # never wait: reaped later
 		if _forest_task >= 0: _lamp_orphans.append(_forest_task)
 		for result: Dictionary in _forest_results.values():

@@ -62,7 +62,7 @@ def test_exit_probe_reports_surviving_process():
     assert observed['timed_out'] and observed['elapsed_s'] >= 5, report
 
 
-def run_fixture(mode, tmp_path, extra_env=None, *, godot=GODOT, forced=False):
+def run_fixture(mode, tmp_path, extra_env=None, *, godot=GODOT, forced=False, exit_code=0):
     if not Path(godot).exists():
         pytest.skip('Godot executable not installed; set GODOT')
     env = {**os.environ, 'XDG_DATA_HOME': str(tmp_path), **(extra_env or {})}
@@ -133,7 +133,7 @@ def run_fixture(mode, tmp_path, extra_env=None, *, godot=GODOT, forced=False):
             assert 'OWNER_DESTROYED' not in transcript, transcript
             assert 2.5 <= elapsed < 5, transcript
         else:
-            assert code == 0, transcript
+            assert code == exit_code, transcript
         assert 'SCRIPT ERROR' not in ''.join(lines), ''.join(lines)
         assert 'FAIL:' not in ''.join(lines), ''.join(lines)
         return transcript
@@ -153,6 +153,16 @@ def run_fixture(mode, tmp_path, extra_env=None, *, godot=GODOT, forced=False):
 @pytest.mark.parametrize('mode', ['menu', 'running', 'paused', 'save', 'window', 'restart'])
 def test_quit_exits_with_active_workers(mode, tmp_path):
     run_fixture(mode, tmp_path)
+
+
+def test_direct_quit_preserves_exit_code(tmp_path):
+    transcript = run_fixture('direct_code', tmp_path, exit_code=23)
+    assert 'DIRECT_QUIT_CODE=23' in transcript
+
+
+def test_orphan_tasks_reaped_during_play(tmp_path):
+    transcript = run_fixture('orphan_reap', tmp_path)
+    assert 'ORPHAN_REAP complete=true live_retained=true' in transcript
 
 
 @pytest.mark.parametrize('owned', [False, True])

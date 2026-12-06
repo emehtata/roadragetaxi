@@ -220,11 +220,14 @@ func force_quit() -> void:
 
 
 func request_quit(code := 0) -> void:
-	await shutdown()
+	if not await shutdown():
+		force_quit()
+		return
 	get_tree().quit(code)
 
 
 func _exit_tree() -> void:
+	print("QUIT main_exit_tree parsing=", sim._parsing.size() if sim else -1, " orphans=", MapChunk._lamp_orphans.size())
 	Buildings3DScript.defer_builds = false
 	if Buildings3DScript.world_camera == camera:
 		Buildings3DScript.world_camera = null
@@ -1028,6 +1031,7 @@ func _process(delta: float) -> void:
 		elif _bench <= 0.0 and _last_frame_usec > 0 and now_usec - _last_frame_usec > 150000:
 			print("STALL ", (now_usec - _last_frame_usec) / 1000.0, " ", JSON.stringify(ran))
 	_last_frame_usec = now_usec
+	MapChunk._reap_lamps(MapChunk._lamp_orphans)  # finished orphans, not only on the next lamp build
 	_process_chunk_queues(now_usec)
 	entities.update_frame(delta)  # first: the camera below and the drawing use this one sample
 	var state: Dictionary = entities.shown_state()

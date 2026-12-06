@@ -104,6 +104,7 @@ func _chunk_parsed(chunk_id: String, generation: int, message, usec: int) -> voi
 
 
 func _exit_tree() -> void:
+	print("QUIT sim_exit_tree pending=", _parsing.size())
 	_chunk_generations.clear()
 	for task in _parsing.values():
 		if WorkerThreadPool.is_task_completed(task):

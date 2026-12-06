@@ -1900,6 +1900,10 @@ func _notification(what: int) -> void:
 func _cleanup() -> void:
 	if not _cleanup_done:
 		_cleanup_done = true
+		print("QUIT phase menu_music ", Time.get_ticks_msec())
 		_stop_menu_music()
+		print("QUIT phase remember_game_time ", Time.get_ticks_msec())
 		_remember_game_time()
+		print("QUIT phase stop_server ", Time.get_ticks_msec())
 		_stop_server()
+		print("QUIT phase end ", Time.get_ticks_msec())
