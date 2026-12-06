@@ -45,6 +45,9 @@ var _back_action := Callable()
 var _logo: TextureRect
 var _start_time := {}  # the gig start (year, month, day, hour, minute): now, each time the picker opens
 var _quit_save_pending := false
+var _quitting := false
+var _stopping_game := false
+var _cleanup_done := false
 var _pause_status: Label  # the pause menu's line under its title: "Saving…", "Saved"
 const THUMBS := "user://save_thumbs"  # NAME.png: the game as it was when the slot was saved
 const THUMB_SIZE := Vector2i(160, 90)
@@ -63,6 +66,7 @@ func _t(key: String) -> String:
 
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false
 	var unsupported := Graphics.unsupported_option(OS.get_cmdline_user_args())
 	if unsupported != "":
 		printerr(unsupported)
@@ -511,7 +515,7 @@ func _main_menu() -> void:
 	_button(_t("settings"), _settings_menu)
 	_button(_t("credits"), _credits_menu)
 	_button(_t("clear_cache"), _confirm_clear_cache)
-	_button(_t("quit"), get_tree().quit)
+	_button(_t("quit"), _quit_game)
 	_focus_menu()
 	# Enter: the mode played last time (gig driving the first time).
 	var last: String = _settings.get_value("menu", "mode", "gig_driver")
@@ -1656,6 +1660,13 @@ func _pause_menu() -> void:
 
 
 func _quit_game() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	_loading = false
+	if is_instance_valid(_game):
+		await _game.shutdown()
+	_cleanup()
 	get_tree().quit()
 
 
@@ -1797,21 +1808,26 @@ func _remember_game_time() -> void:
 ## The career summary's button: the server saved the career at the next
 ## city, so a new career game starts there; with the career complete, the menu.
 func _career_summary_action(next_city: bool) -> void:
-	_stop_game()
+	await _stop_game()
 	if next_city:
 		_start("career", true)
 
 
 func _stop_game() -> void:
+	if _stopping_game or _quitting:
+		return
+	_stopping_game = true
 	_remember_game_time()
 	_loading = false
 	get_tree().paused = false
-	if _game != null:
+	if is_instance_valid(_game):
+		await _game.shutdown()
 		_game.queue_free()
 		_game = null
 	_stop_server()
 	_panel.visible = true
 	_back.visible = true
+	_stopping_game = false
 	_main_menu()
 
 
@@ -1865,7 +1881,15 @@ func _stop_server() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_discard_quit()
+	elif what == NOTIFICATION_PREDELETE:
+		_cleanup()
+
+
+func _cleanup() -> void:
+	if not _cleanup_done:
+		_cleanup_done = true
 		_stop_menu_music()
 		_remember_game_time()
 		_stop_server()

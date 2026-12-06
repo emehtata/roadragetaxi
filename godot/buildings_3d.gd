@@ -578,6 +578,7 @@ func instance_count() -> int:
 static var world_camera = null  # main.gd: the map camera's state (world_camera.gd)
 static var current = null  # the live 3D layer, for the entity layer
 static var defer_builds := false  # live play: new person looks build off the main thread (tests keep them synchronous)
+var _closing := false
 var _person_jobs := {}  # look key -> [job, worker task] of a person mesh being built
 var _built_this_frame := false
 static var _car_meshes := {}  # [body, shadow caster] meshes by look
@@ -680,6 +681,17 @@ static func model_variant(kind: String, id) -> String:
 
 func _enter_tree() -> void:
 	current = self
+
+
+func stop_workers() -> void:
+	_closing = true
+	while not _person_jobs.is_empty():
+		for key in _person_jobs.keys():
+			var task: int = _person_jobs[key][1]
+			if WorkerThreadPool.is_task_completed(task):
+				WorkerThreadPool.wait_for_task_completion(task)
+				_person_jobs.erase(key)
+		await get_tree().process_frame
 
 
 func _exit_tree() -> void:
@@ -1307,6 +1319,7 @@ static func _bike_lamps(out: Dictionary, hl: float, lamps: int, rear_y := 0.72) 
 ## on the road at `at` facing `heading`, `elevation` up (a deck), rolled
 ## `roll` about its length (fallen over).
 func place_body(key: String, build: Callable, at: Vector2, heading: float, elevation := 0.0, roll := 0.0, organic := false, tilt := Vector2.ZERO) -> void:
+	if _closing: return
 	if not _car_meshes.has(key):
 		if _car_meshes.size() > 1024:  # ponytail: drop the whole cache, an LRU if colours ever vary per frame
 			_car_meshes.clear()

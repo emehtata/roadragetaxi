@@ -69,6 +69,8 @@ var _forest_detail_at := Vector2.INF
 var _lamp_task := -1  # the 3D lamp posts' arrays, built on a worker
 var _lamp_build := 0  # the newest lamp build: an older one's arrays are dropped
 var _lamp_tasks: Array[int] = []  # every live lamp task id; reaped only once completed
+static var quitting := false  # set at exit: queued worker tasks skip their work
+var _dead := [false]  # shared with worker closures; set when this chunk is freed
 static var _lamp_orphans: Array[int] = []  # ids of freed chunks' tasks still running
 var forest_node_hook := Callable()  # tests: replaces the forest worker build (returns a Node3D)
 var lamp_arrays_hook := Callable()  # tests: replaces B3.lamp_posts_arrays(rows, ground_heights)
@@ -85,6 +87,7 @@ static var ready_refreshes: Array[WeakRef] = []
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:  # light nodes of a chunk without lights never joined the tree
+		_dead[0] = true
 		if _building_task >= 0: _lamp_orphans.append(_building_task)  # never wait: reaped later
 		if _forest_task >= 0: _lamp_orphans.append(_forest_task)
 		for result: Dictionary in _forest_results.values():
@@ -101,6 +104,23 @@ func _notification(what: int) -> void:
 			if is_instance_valid(node):
 				if node.is_inside_tree(): node.queue_free()
 				else: node.free()
+
+
+func stop_workers() -> void:
+	if _dead[0]:
+		return
+	_dead[0] = true
+	_mesh_build += 1
+	_lamp_build += 1
+	drop_queued(self)
+	if _building_task >= 0:
+		_lamp_orphans.append(_building_task)
+		_building_task = -1
+	if _forest_task >= 0:
+		_lamp_orphans.append(_forest_task)
+		_forest_task = -1
+	_lamp_orphans.append_array(_lamp_tasks)
+	_lamp_tasks.clear()
 
 
 func setup(message: Dictionary, origin: Vector2) -> void:
@@ -772,7 +792,9 @@ func _build_world() -> void:
 			_mesh_build += 1
 			var build_id := _mesh_build
 			var self_ref: WeakRef = weakref(self)
+			var dead := _dead
 			_building_task = WorkerThreadPool.add_task(func():
+				if dead[0] or quitting: return
 				var arrays := _build_3d_timed(buildings, styles, origin, sites, landmarks, ground)
 				var chunk: Variant = self_ref.get_ref()  # freed meanwhile: nothing to publish
 				if chunk != null: chunk._queue_meshes.call_deferred(arrays, build_id))
@@ -908,6 +930,7 @@ var _mesh_build := 0  # the newest async 3D build: an older one's arrays are dro
 
 
 func _queue_meshes(arrays: Dictionary, build_id := -1) -> void:
+	if _dead[0]: return
 	ready_meshes.append([self, arrays, _mesh_build if build_id < 0 else build_id, null, []])
 
 
@@ -1409,6 +1432,7 @@ func _marking_root() -> Node2D:
 
 ## Step 6: this chunk's working street lamps' posts (a knocked-down one goes).
 func _lamps_3d() -> void:
+	if _dead[0] or quitting: return
 	var rows: Array = []
 	var lights: Array = _data.get("street_lights", [])
 	for i in street_lights.size():
@@ -1425,7 +1449,9 @@ func _lamps_3d() -> void:
 	_reap_lamps(_lamp_orphans)
 	var self_ref: WeakRef = weakref(self)
 	var hook: Callable = lamp_arrays_hook
+	var dead := _dead
 	_lamp_task = WorkerThreadPool.add_task(func():
+		if dead[0] or quitting: return
 		var arrays: Dictionary = hook.call(rows, ground_heights) if hook.is_valid() else B3.lamp_posts_arrays(rows, ground_heights)
 		var chunk: Variant = self_ref.get_ref()  # freed meanwhile: nothing to publish
 		if chunk != null: chunk._lamps_ready.call_deferred(arrays, build_id))
@@ -1442,7 +1468,7 @@ static func _reap_lamps(ids: Array[int]) -> void:
 
 func _lamps_ready(arrays: Dictionary, build_id: int) -> void:
 	_reap_lamps(_lamp_tasks)
-	if build_id != _lamp_build:
+	if _dead[0] or build_id != _lamp_build:
 		return
 	_lamp_task = -1
 	var started := Time.get_ticks_usec()
@@ -1465,6 +1491,7 @@ func _set_forest_view(centre: Vector2) -> void:
 
 
 func _request_forest() -> void:
+	if _dead[0] or quitting: return
 	var look := [_season,_trees_leafless,_forest_detail_cell]
 	if _forest_rows.is_empty() or _forest_look == look: return
 	_forest_look = [_season.duplicate(),_trees_leafless,_forest_detail_cell]
@@ -1484,7 +1511,9 @@ func _request_forest() -> void:
 	var rows_in := _forest_rows
 	var ground := ground_heights
 	var hook: Callable = forest_node_hook
+	var dead := _dead
 	_forest_task = WorkerThreadPool.add_task(func():
+		if dead[0] or quitting: return
 		var node: Node3D = hook.call() if hook.is_valid() else _forest_node(rows_in,ground,season,leafless,detail_at)
 		result["node"] = node
 		var chunk: Variant = self_ref.get_ref()
@@ -1507,7 +1536,7 @@ static func _forest_node(rows_in: Array, ground: Dictionary, season: Array, leaf
 
 func _forest_ready(node: Node3D, build_id: int) -> void:
 	_forest_results.erase(build_id)
-	if build_id != _forest_build or not is_inside_tree():
+	if _dead[0] or build_id != _forest_build or not is_inside_tree():
 		node.free()
 		return
 	_lamp_orphans.append(_forest_task)  # finishing: reaped without blocking

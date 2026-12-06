@@ -68,6 +68,7 @@ func _process(delta: float) -> void:
 
 
 func _parse_chunk(line: String) -> void:
+	if _closing: return
 	var at := line.find("\"chunk_id\":\"") + 12
 	var chunk_id := line.substr(at, line.find("\"", at) - at)
 	_next_generation += 1
@@ -159,31 +160,22 @@ func drop_connection() -> void:
 	connected = false
 
 
-## Close the server socket before a bounded selftest exits. StreamPeerTCP's
+## Stop reconnecting and retire parse workers before the owner is destroyed. StreamPeerTCP's
 ## destructor is not a reliable substitute on Windows after a live exchange.
 func close_connection() -> void:
 	_closing = true
-	if _peer.get_status() == StreamPeerTCP.STATUS_CONNECTED:
-		_peer.disconnect_from_host()
-	for i in 30:  # let the peer finish its close handshake before the scene tree is destroyed
-		_peer.poll()
-		if _peer.get_status() == StreamPeerTCP.STATUS_NONE:
-			break
-		await get_tree().process_frame
-	# Chunk parsing runs in WorkerThreadPool lambdas that capture this client.
-	# Finish them and invalidate their deferred callbacks before quitting; Godot
-	# 4.7.2 can access-violate during shutdown if a captured lambda is still live.
-	# Bounded: a still-running task must never hang the quit (a blocking wait here deadlocked).
-	for i in 60:
-		if not _parsing.values().any(func(t): return not WorkerThreadPool.is_task_completed(t)): break
-		await get_tree().process_frame
-	for task in _parsing.values():
-		if WorkerThreadPool.is_task_completed(task): WorkerThreadPool.wait_for_task_completion(task)  # completed: reap only
-	_parsing.clear()
 	_chunk_generations.clear()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	_peer.disconnect_from_host()
 	connected = false
+	# Yield frames until every task has finished; completed callbacks may reap them too.
+	while not _parsing.is_empty():
+		for generation in _parsing.keys():
+			var task: int = _parsing[generation]
+			if WorkerThreadPool.is_task_completed(task):
+				WorkerThreadPool.wait_for_task_completion(task)
+				_parsing.erase(generation)
+		await get_tree().process_frame
+	await get_tree().process_frame
 
 
 ## A player command: the simulation validates and applies it.

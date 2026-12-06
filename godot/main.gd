@@ -165,6 +165,39 @@ var world_light := CanvasModulate.new()  # godot-lights-01: the ambient light, m
 var moon_grey := WorldEnvironment.new()  # desaturates the world (canvas layers <= 0, not the HUD) under moonlight
 
 
+signal shutdown_finished
+var _shutting_down := false
+var _shutdown_done := false
+
+
+func shutdown() -> void:
+	if _shutting_down:
+		if not _shutdown_done:
+			await shutdown_finished
+		return
+	_shutting_down = true
+	process_mode = Node.PROCESS_MODE_DISABLED
+	MapChunk.quitting = true
+	# Keep owners in the tree while workers finish; freeing captured lambdas can deadlock.
+	for child in find_children("*", "", true, false):
+		if child is MapChunk:
+			child.stop_workers()
+	await sim.close_connection()
+	if map_layer.buildings_3d != null:
+		await map_layer.buildings_3d.stop_workers()
+	while not MapChunk._lamp_orphans.is_empty():
+		MapChunk._reap_lamps(MapChunk._lamp_orphans)
+		await get_tree().process_frame
+	await get_tree().process_frame  # retire deferred results before destroying owners
+	_shutdown_done = true
+	shutdown_finished.emit()
+
+
+func request_quit(code := 0) -> void:
+	await shutdown()
+	get_tree().quit(code)
+
+
 func _exit_tree() -> void:
 	Buildings3DScript.defer_builds = false
 	if Buildings3DScript.world_camera == camera:
@@ -172,6 +205,7 @@ func _exit_tree() -> void:
 
 
 func _ready() -> void:
+	MapChunk.quitting = false
 	var unsupported := preload("res://graphics_settings.gd").unsupported_option(OS.get_cmdline_user_args())
 	if unsupported != "":
 		printerr(unsupported)
@@ -997,7 +1031,8 @@ func _process(delta: float) -> void:
 		if _screenshot_wait <= 0.0:
 			get_viewport().get_texture().get_image().save_png(_screenshot_path)
 			print("screenshot saved: ", _screenshot_path)
-			get_tree().quit()
+			request_quit()
+			return
 	camera.position = entities.player_position() + _camera_lead(delta)
 	var map_level := int(state.get("player", {}).get("map_level", 0))
 	if map_layer.buildings_3d != null:  # the map camera follows the authoritative road level
@@ -1098,7 +1133,8 @@ func _process(delta: float) -> void:
 		if _bench_left <= 0.0:
 			_perf_counters()
 			print("BENCH ", JSON.stringify(Perf.report()))
-			get_tree().quit()
+			request_quit()
+			return
 	_command_timer -= delta
 	if _command_timer <= 0.0 and not _selftest and not _audiotest and not screenshot_driving and not summary_shown \
 			and not (_visual_test != null and _visual_test.driving):  # the tests drive instead
@@ -2035,7 +2071,7 @@ func _finish(report: Dictionary) -> void:
 	await _settle_chunk_workers(10.0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_tree().quit(0 if report.get("ok", false) else 1)
+	request_quit(0 if report.get("ok", false) else 1)
 
 
 func _settle_chunk_workers(timeout_s: float) -> void:

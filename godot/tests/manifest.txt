@@ -38,6 +38,7 @@ res://tests/home_interior_3d.gd
 res://tests/home_first_person.gd
 res://tests/phone_apps.gd
 res://tests/pause_save.gd
+res://tests/shutdown.gd
 res://tests/pedestrian_render.gd
 res://tests/person_build_stall.gd
 res://tests/lamp_rebuild_nonblocking.gd

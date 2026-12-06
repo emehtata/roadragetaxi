@@ -799,7 +799,7 @@ func _process(delta: float) -> void:
 		print("visual_test: %.0f s, waiting for %s" % [_elapsed, missing])
 	if _elapsed - _progress_at > STALL_S:
 		_write({"status": "failed", "errors": ["stalled: no readiness change for %d s" % STALL_S] + _missing})
-		main.get_tree().quit(1)
+		main.request_quit(1)
 		return
 	if _stable >= STABLE_FRAMES:
 		_measuring = true
@@ -821,7 +821,7 @@ func _process(delta: float) -> void:
 			perf.counters.erase(key)
 	elif _elapsed > TIMEOUT_S:
 		_write({"status": "failed", "errors": ["not ready after %d s" % TIMEOUT_S] + _missing})
-		main.get_tree().quit(1)
+		main.request_quit(1)
 
 
 ## Walk to an authoritative mapped door, enter via E, then exit via E (or reject a bad response).
@@ -3124,7 +3124,7 @@ func _finish() -> void:
 		lamps[key] = perf.counters.get(key, 0)
 	_write({"status": "passed" if ok else "failed", "screenshot": path, "frames": perf.summary(_frames), "render": sections, "lamps": lamps, "airborne_frames": perf.counters.get("airborne_frames", 0), "traffic": traffic,
 		"snow_visibility": _snow_snapshots, "errors": [] if ok else ["conditions lost while measuring"] + _measure_failures})
-	main.get_tree().quit(0 if ok else 1)
+	main.request_quit(0 if ok else 1)
 
 
 ## Planned transit cars dropped per reason this drive, from the server's debug JSON;
