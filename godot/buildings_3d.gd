@@ -3724,17 +3724,18 @@ const SIGNAL_COLORS := [[Color(1.0, 0.12, 0.12), Color8(60, 10, 10)], [Color(1.0
 
 
 ## rows [post position, direction toward approaching traffic, lit [red, yellow, green]].
-static func signals_node(rows: Array) -> MeshInstance3D:
+static func signals_node(rows: Array, grid := {}) -> MeshInstance3D:
 	var out := _empty_arrays()
 	for row: Array in rows:
 		var at: Vector2 = row[0]
 		var facing: Vector2 = row[1]
 		var side := Vector2(-facing.y, facing.x) * 0.16
-		_car_box(out, at.x - 0.06, at.x + 0.06, at.y - 0.06, at.y + 0.06, 0.0, 2.6, Color8(70, 70, 70))
-		_car_box(out, at.x - 0.19, at.x + 0.19, at.y - 0.19, at.y + 0.19, 2.18, 3.02, Color8(15, 15, 15))
+		var g := ground_height(grid, at)
+		_car_box(out, at.x - 0.06, at.x + 0.06, at.y - 0.06, at.y + 0.06, g, g + 2.6, Color8(70, 70, 70))
+		_car_box(out, at.x - 0.19, at.x + 0.19, at.y - 0.19, at.y + 0.19, g + 2.18, g + 3.02, Color8(15, 15, 15))
 		for k in 3:
 			var p: Vector2 = at + facing * 0.2
-			var h := 2.84 - k * 0.26
+			var h := g + 2.84 - k * 0.26
 			var lit: bool = row[2][k]
 			out["part_now"] = LAMP if lit else PAINT
 			_quad(out, to_3d(p - side * 0.65, h - 0.095), to_3d(p + side * 0.65, h - 0.095),

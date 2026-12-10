@@ -138,6 +138,16 @@ func test_city_bus_model_faces_heading() -> void:
 	renderer.free()
 
 
+func test_signals_follow_ground_height() -> void:
+	var rows := [[Vector2(5, 5), Vector2.RIGHT, [false, false, true]]]
+	var grid := {"origin": Vector2(-50, -50), "step": 100.0, "cols": 2, "heights": PackedFloat32Array([12.0, 12.0, 12.0, 12.0])}
+	var high := B3.signals_node(rows, grid)
+	var flat := B3.signals_node(rows)
+	check(absf(high.mesh.get_aabb().position.y - 12.0) < 0.01 and absf(flat.mesh.get_aabb().position.y) < 0.01, "signal posts stand on the DEM ground; flat without a grid")
+	high.free()
+	flat.free()
+
+
 ## docs/specs/bicycle-rendering.md AC 1-2: a riding bike has one front and one rear lamp, centred; a car keeps its set.
 func test_bicycle_lamps_single_pair() -> void:
 	var lit := B3.LAMPS_ON | B3.LAMPS_BRAKE | B3.LAMPS_LEFT | B3.LAMPS_REVERSE
@@ -610,6 +620,7 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_two_wheeler_model_lamp_attachments()
 	test_two_wheeler_variant_lamp_cache()
 	test_bicycle_lamps_single_pair()
+	test_signals_follow_ground_height()
 	test_bicycle_headlight_single_beam()
 	test_car_glazing_is_dark_and_reflective()
 	test_city_bus_model_faces_heading()

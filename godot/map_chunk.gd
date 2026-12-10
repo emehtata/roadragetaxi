@@ -1791,7 +1791,7 @@ func _refresh_signals() -> void:
 	for post in _data["traffic_lights"]:
 		var angle := float(post["angle"])
 		rows.append([MapMath.point(_origin, post["x"], post["y"]), Vector2(-cos(angle), sin(angle)), lamps(_phases.get(str(int(post["id"])), ""))])
-	_set_dynamic_3d("signals", B3.signals_node(rows))
+	_set_dynamic_3d("signals", B3.signals_node(rows, ground_heights))
 ## Where this chunk's puddles are: a 40 % chance per drivable road, one spot on one segment, offset sideways,
 ## a radius and the wetness that reveals it - seeded from the road's own
 ## geometry so every chunk and every session agrees (chunks carry no OSM
