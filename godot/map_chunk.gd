@@ -978,6 +978,18 @@ static func _free_nodes(nodes: Array) -> void:
 			node.free()
 
 
+## The build in progress first (its surfaces are half built), then the chunk nearest the camera.
+static func _sort_ready_meshes() -> void:
+	if ready_meshes.size() < 2: return
+	var keyed: Array = []
+	for i in ready_meshes.size():
+		var entry: Array = ready_meshes[i]
+		var near: float = -1.0 if entry[3] != null else (entry[0]._bounds_rect.get_center().distance_squared_to(entry[0]._building_view) if is_instance_valid(entry[0]) else -1.0)
+		keyed.append([near, i])
+	keyed.sort()  # arrays compare element-wise: distance, then arrival order
+	ready_meshes = keyed.map(func(k): return ready_meshes[k[1]])
+
+
 static func drain_ready_meshes(budget_usec: int) -> int:
 	var started := Time.get_ticks_usec()
 	var spent := 0
@@ -992,6 +1004,7 @@ static func drain_ready_meshes(budget_usec: int) -> int:
 			if not chunk._dynamic_updates.is_empty():
 				ready_refreshes.append(ref)
 		spent = Time.get_ticks_usec() - started
+	_sort_ready_meshes()
 	while not ready_meshes.is_empty() and (spent == 0 or spent < budget_usec):
 		var step_started := Time.get_ticks_usec()
 		var entry: Array = ready_meshes[0]

@@ -138,6 +138,35 @@ func test_city_bus_model_faces_heading() -> void:
 	renderer.free()
 
 
+func test_mesh_queue_drains_nearest_chunk_first() -> void:
+	var map := MapLayer.new()
+	root.add_child(map)
+	var was_async := MapChunk.build_async
+	MapChunk.build_async = false
+	var house := [[10, 10], [20, 10], [20, 20], [10, 20]]
+	for id in ["far", "near"]:
+		var x := 5000.0 if id == "far" else 0.0
+		map.add_chunk({"chunk_id": id, "bounds": [x, 0, x + 100, 100], "buildings": [house], "building_styles": [[]]})
+	var far = map._chunks["far"]
+	var near = map._chunks["near"]
+	var arrays := MapChunk._build_3d_timed(near._data["buildings"], near._data["building_styles"], near._origin)
+	MapChunk.ready_meshes.clear()
+	far.meshes_3d = []
+	near.meshes_3d = []
+	far._building_view = Vector2(50, -50)
+	near._building_view = Vector2(50, -50)
+	far._queue_meshes(arrays)  # arrived first, but far from the camera
+	near._queue_meshes(arrays)
+	var guard := 0
+	while near.meshes_3d.is_empty() and guard < 200:
+		MapChunk.drain_ready_meshes(1)
+		guard += 1
+	check(not near.meshes_3d.is_empty() and far.meshes_3d.is_empty(), "the ready-mesh queue drains the chunk nearest the camera first")
+	MapChunk.drain_ready_meshes(1 << 30)
+	MapChunk.build_async = was_async
+	map.free()
+
+
 func test_road_classes_have_own_heights() -> void:
 	var heights := {}
 	for rank in 20:
@@ -627,6 +656,7 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_two_wheeler_model_lamp_attachments()
 	test_two_wheeler_variant_lamp_cache()
 	test_bicycle_lamps_single_pair()
+	test_mesh_queue_drains_nearest_chunk_first()
 	test_road_classes_have_own_heights()
 	test_signals_follow_ground_height()
 	test_bicycle_headlight_single_beam()
