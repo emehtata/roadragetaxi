@@ -1183,10 +1183,10 @@ static func model_scale(kind: String, length: float, width: float) -> Vector3:
 
 
 ## A car's glass from its model: the file's 28% tint reads as a pale sheet
-## over the body, so it is a dark, mostly opaque pane.
+## over the body, so it is a dark, opaque pane (a blended 0.97 still showed the seats).
 static func car_glazing(original: Material) -> StandardMaterial3D:
 	var glazing: StandardMaterial3D = original.duplicate()
-	glazing.albedo_color = Color(0.02, 0.03, 0.04, 0.9)
+	glazing.albedo_color = Color(0.01, 0.015, 0.02, 1.0)  # opaque: at 0.97 the blended pane still showed the seats
 	glazing.metallic = 0.55  # as car.gdshader glass
 	glazing.metallic_specular = 0.6
 	glazing.roughness = 0.05
