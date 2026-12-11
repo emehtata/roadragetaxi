@@ -1434,6 +1434,18 @@ func _refresh_3d_ground() -> void:
 var _marking_view: SubViewport = null
 
 
+## The courts' marking plane: on the draped ground (the highest of its corners and centre) like the
+## landuse layers it lies on; flat ground keeps the old height.
+static func marking_height(grid: Dictionary, box: Rect2) -> float:
+	var h: float = B3.AREAS_TOP_M + 0.001
+	if grid.is_empty():
+		return h
+	var top := -INF
+	for at in [box.get_center(), box.position, box.end, Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y)]:
+		top = maxf(top, B3.terrain_mesh_height(grid, at))
+	return B3.road_lift(h) + top
+
+
 func _marking_root() -> Node2D:
 	if _marking_view != null:
 		return _marking_view.get_child(0)
@@ -1465,7 +1477,7 @@ func _marking_root() -> Node2D:
 	plane.material_override = material
 	plane.layers = B3.LAYER_BUILDINGS
 	plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	plane.position = B3.to_3d(box.get_center(), B3.AREAS_TOP_M + 0.001)
+	plane.position = B3.to_3d(box.get_center(), marking_height(ground_heights, box))
 	_set_dynamic_3d.call_deferred("markings", plane)
 	return root
 

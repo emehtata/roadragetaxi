@@ -167,6 +167,12 @@ func test_mesh_queue_drains_nearest_chunk_first() -> void:
 	map.free()
 
 
+func test_court_markings_follow_ground_height() -> void:
+	var grid := {"origin": Vector2(-50, -50), "step": 100.0, "cols": 2, "heights": PackedFloat32Array([12.0, 12.0, 12.0, 12.0])}
+	var box := Rect2(-10, -10, 20, 20)
+	check(MapChunk.marking_height(grid, box) > 12.0 and is_equal_approx(MapChunk.marking_height({}, box), B3.AREAS_TOP_M + 0.001), "court markings lie on the DEM ground, not at sea level")
+
+
 func test_road_classes_have_own_heights() -> void:
 	var heights := {}
 	for rank in 20:
@@ -657,6 +663,7 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_two_wheeler_variant_lamp_cache()
 	test_bicycle_lamps_single_pair()
 	test_mesh_queue_drains_nearest_chunk_first()
+	test_court_markings_follow_ground_height()
 	test_road_classes_have_own_heights()
 	test_signals_follow_ground_height()
 	test_bicycle_headlight_single_beam()
