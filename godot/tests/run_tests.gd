@@ -138,6 +138,13 @@ func test_city_bus_model_faces_heading() -> void:
 	renderer.free()
 
 
+func test_road_classes_have_own_heights() -> void:
+	var heights := {}
+	for rank in 20:
+		heights[snappedf(B3.road_height(rank), 0.0001)] = true
+	check(heights.size() == 20 and B3.road_height(19) < B3.PUDDLE_M, "every road draw rank (a primary 15, a residential 9) has its own height under the puddles")
+
+
 func test_signals_follow_ground_height() -> void:
 	var rows := [[Vector2(5, 5), Vector2.RIGHT, [false, false, true]]]
 	var grid := {"origin": Vector2(-50, -50), "step": 100.0, "cols": 2, "heights": PackedFloat32Array([12.0, 12.0, 12.0, 12.0])}
@@ -620,6 +627,7 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_two_wheeler_model_lamp_attachments()
 	test_two_wheeler_variant_lamp_cache()
 	test_bicycle_lamps_single_pair()
+	test_road_classes_have_own_heights()
 	test_signals_follow_ground_height()
 	test_bicycle_headlight_single_beam()
 	test_car_glazing_is_dark_and_reflective()

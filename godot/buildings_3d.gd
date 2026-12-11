@@ -2891,7 +2891,7 @@ static func baked(_shade: float) -> float:
 const DASH_M := 3.0  # a dashed centre line: 3 m paint, 3 m gap
 const MARKING_HALF_M := 0.1  # a 0.2 m line: thinner vanishes under a pixel at the default zoom
 const AREAS_TOP_M := 0.010  # the landuse, parking and water layers between 0.002 m and this
-const ROAD_M := 0.012  # a road's surface (+ 0.002 m per rank, the more important on top)
+const ROAD_M := 0.012  # a road's surface (+ 1 mm per rank 0..19, the more important on top; stays under PUDDLE_M)
 const PUDDLE_M := 0.032
 const MARKING_M := 0.036
 const CURB_M := 0.12  # kerbs and traffic islands stand this high
@@ -2899,6 +2899,11 @@ const CURB_HALF_M := 0.08
 const RAIL_M := 0.03  # ground railways' ballast, over the roads they cross (a level crossing)
 const RAIL_BALLAST_HALF_M := 1.65
 enum { ROAD_SURFACE, ROAD_WATER, ROAD_PUDDLE, ROAD_FOAM }  # road.gdshader's UV.x
+
+
+## A road's surface height by its draw rank (map_style.road_draw_rank: 2 x class + paved, 0..19): one level each, so two classes never share one.
+static func road_height(rank: int) -> float:
+	return ROAD_M + 0.001 * clampi(rank, 0, 19)
 
 
 static func _ground(out: Dictionary, ground: Dictionary) -> void:
@@ -2912,7 +2917,7 @@ static func _ground(out: Dictionary, ground: Dictionary) -> void:
 	for road: Array in ground.get("roads", []):
 		var points: PackedVector2Array = road[0]
 		var half: float = road[1]
-		var h := ROAD_M + 0.002 * clampi(road[3], 0, 8)
+		var h := road_height(road[3])
 		var surface := Vector2(ROAD_SURFACE, float(road[6]) if road.size() > 6 else 0.0)
 		var drivable := Vector2(0.0, 1.0 if road.size() > 7 and road[7] else 0.0)
 		var carry := 0.0  # metres along the road, for the dashes

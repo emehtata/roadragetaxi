@@ -64,7 +64,7 @@ func test_controls_and_cache() -> void:
 			expected.y += B3.ground_height(grid,Vector2(expected.x,expected.z))
 			check(expected.distance_to(draped.verts[i])<0.0001,"source contacts and every surface follow DEM")
 	var pavement := B3.build([],[],Vector2.ZERO,[],[],{"rect":Rect2(-50,-50,100,100),"roads":[[PackedVector2Array([Vector2(-10,0),Vector2(10,0)]),3.0,Color.GRAY,3,null,false]],"shelters":[[footprint,"shelter"]]})
-	var lift := B3.ROAD_M+0.002*3
+	var lift := B3.road_height(3)
 	check(absf(B3.shelter_surface_lift(pavement.shelter_placements[0].ground,Vector2.ZERO,false)-lift)<0.00001,"base sits on drawn pavement instead of bare DEM")
 	for key in out.prop_surfaces:
 		for i in out.prop_surfaces[key].verts.size():
