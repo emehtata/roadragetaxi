@@ -3736,8 +3736,8 @@ static func signals_node(rows: Array, grid := {}) -> MeshInstance3D:
 		var facing: Vector2 = row[1]
 		var side := Vector2(-facing.y, facing.x) * 0.16
 		var g := ground_height(grid, at)
-		_car_box(out, at.x - 0.06, at.x + 0.06, at.y - 0.06, at.y + 0.06, g, g + 2.6, Color8(70, 70, 70))
-		_car_box(out, at.x - 0.19, at.x + 0.19, at.y - 0.19, at.y + 0.19, g + 2.18, g + 3.02, Color8(15, 15, 15))
+		_part(out, PAINT, at.x - 0.06, at.x + 0.06, at.y - 0.06, at.y + 0.06, g, g + 2.6, Color8(70, 70, 70))
+		_part(out, PAINT, at.x - 0.19, at.x + 0.19, at.y - 0.19, at.y + 0.19, g + 2.18, g + 3.02, Color8(15, 15, 15))
 		for k in 3:
 			var p: Vector2 = at + facing * 0.2
 			var h := g + 2.84 - k * 0.26
