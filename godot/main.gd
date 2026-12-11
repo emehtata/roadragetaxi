@@ -102,6 +102,7 @@ var _selftest_time := 0.0
 var _selftest_start := Vector2.INF
 var _last_interact := -10.0
 var _screenshot_path := ""
+var _start_view_set := false  # the first world state opens the camera mode (third person by default)
 var _screenshot_wait := 6.0
 var _screenshot_drive := 0.0
 var _visual_test: Node = null  # --visual-test (visual_test.gd)
@@ -1069,6 +1070,10 @@ func _process(delta: float) -> void:
 	var map_level := int(state.get("player", {}).get("map_level", 0))
 	if map_layer.buildings_3d != null:  # the map camera follows the authoritative road level
 		map_layer.buildings_3d.ground_elevation = map_layer.deck_height(entities.player_position(), map_level)
+	if not _start_view_set and not state.is_empty():
+		_start_view_set = true
+		if _visual_test == null and state.get("on_foot", true):  # a visual test has chosen its own camera
+			_set_windshield(camera_modes.mode != CameraModes.Mode.TOP, true)  # the start on foot: behind the walker
 	if map_level != 0 and _windshield.visible:
 		_set_windshield(false)  # underground stays top-down; the 3D world selects that level's roads
 	if map_level == 0 and not walk_eye and not _windshield.visible and camera_modes.mode != CameraModes.Mode.TOP and not state.get("on_foot", true):
