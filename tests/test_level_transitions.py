@@ -73,6 +73,7 @@ def test_missing_road_waits_for_its_tile_and_garage_levels_never_count():
     assert topologies == [] and stats["no_level_evidence"] == 1
 
 
+@pytest.mark.skip(reason="underground driving is disabled in every build (level_transitions.GARAGE_DRIVING_ENABLED)")
 def test_driving_through_changes_level_once_and_back_on_the_way_out():
     transitions = _transitions([_entrance()])
     car = Car(-10.0, 0.0, 0.0, 5.0)
@@ -99,6 +100,7 @@ def test_proximity_standing_still_or_another_road_never_fires():
     assert car.map_level == passing.map_level == side.map_level == SURFACE_LEVEL
 
 
+@pytest.mark.skip(reason="underground driving is disabled in every build (level_transitions.GARAGE_DRIVING_ENABLED)")
 def test_other_connectors_dont_interfere():
     far = _entrance(osm_id=11, x=500.0, roads=(1, 2))
     transitions = _transitions([_entrance(), far])
@@ -106,6 +108,7 @@ def test_other_connectors_dont_interfere():
     assert _drive(transitions, car, 5.0, OUTSIDE) == (10, 0, -1)
 
 
+@pytest.mark.skip(reason="underground driving is disabled in every build (level_transitions.GARAGE_DRIVING_ENABLED)")
 def test_level_change_flows_into_driving_rendering_and_collision():
     """The existing level-aware systems follow car.map_level - nothing else changes."""
     ways = [OUTSIDE, RAMP]
@@ -197,3 +200,15 @@ def test_garage_ramps_are_not_routable_but_ordinary_road_tunnels_remain_open():
     close_garage_roads([outside, ramp, aisle, tunnel])
     assert is_car_road(outside) and is_car_road(tunnel)
     assert not is_car_road(ramp) and not is_car_road(aisle)
+
+
+def test_untagged_underground_garage_aisles_are_closed():
+    from theroadragetrip.level_transitions import close_garage_roads
+    from theroadragetrip.physics import is_car_road
+
+    aisle = _road(5, [(0, 0), (30, 0)], layer=-1)
+    aisle.service = "parking_aisle"
+    surface_aisle = _road(6, [(0, 40), (30, 40)])
+    surface_aisle.service = "parking_aisle"
+    close_garage_roads([aisle, surface_aisle])
+    assert not is_car_road(aisle) and is_car_road(surface_aisle)

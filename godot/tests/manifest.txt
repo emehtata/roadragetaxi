@@ -4,6 +4,7 @@ res://tests/bus_stop_shelter_glb.gd
 # listed here, as a headless assertion test or under [excluded] with a reason
 # (tests/test_godot_manifest.py checks this).
 res://tests/run_tests.gd
+res://tests/road_swap_gap.gd
 res://tests/wood_and_piers.gd
 res://tests/swing_glb.gd
 res://tests/slide_glb.gd

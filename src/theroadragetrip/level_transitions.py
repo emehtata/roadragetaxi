@@ -1,6 +1,6 @@
 """Driving through a parking entrance between map levels (garage-08.md).
 
-Garage driving is disabled in production while under development. World loading
+Garage driving is disabled in every build (GARAGE_DRIVING_ENABLED) while under development. World loading
 closes its ramps and constructs disabled transitions with physical entrance gates;
 the opt-in transition implementation below remains available for development tests.
 
@@ -30,6 +30,7 @@ from typing import Iterable, List, Optional, Tuple
 from .map_level import explicit_levels
 from .geo import dist_point_to_segment
 
+GARAGE_DRIVING_ENABLED = False  # underground driving is off in every build, dev included, until further notice
 TRANSITION_RADIUS_M = 4.0  # how close the movement must pass the entrance node
 REARM_DISTANCE_M = 10.0  # leave the entrance this far before it can fire again
 
@@ -37,7 +38,9 @@ REARM_DISTANCE_M = 10.0  # leave the entrance this far before it can fire again
 def close_garage_roads(ways) -> None:
     """Runtime closure until garage driving is finished; keep OSM data intact in caches."""
     for way in ways:
-        if explicit_levels(way) - {0}:
+        # An untagged-level garage aisle or its ramp (layer -1, service=parking_aisle/driveway) is
+        # as closed as a level=-1 one; ordinary road tunnels (no service tag) stay open.
+        if explicit_levels(way) - {0} or (getattr(way, "layer", 0) < 0 and getattr(way, "service", None) in ("parking_aisle", "driveway")):
             way.is_drivable = False
 
 
@@ -90,7 +93,7 @@ class LevelTransitions:
 
     def __init__(self, topologies: List[ConnectorTopology] = (), *, enabled=True, entrances=()) -> None:
         self.topologies = list(topologies)
-        self.enabled = enabled  # production disables the unfinished garage feature
+        self.enabled = enabled and GARAGE_DRIVING_ENABLED  # off in every build: the one switch is GARAGE_DRIVING_ENABLED
         self.entrances = list(entrances)
         self._disarmed: set = set()
 
