@@ -48,6 +48,31 @@ def measure(world):
     return rows
 
 
+def bridge_way_problems(world):
+    """Criterion 0, independent of bridge_crossings: every way with layer >= 1 or bridge=* (drivable or not) over a drivable
+    road of a lower layer leaves deck underside - drawn road top >= the target at each intersection: [(way, road, x, y, clearance)]."""
+    ways = [w for w in world.ways if len(w.points_m) >= 2]
+    rails = [r for r in world.railways if r.kind != "ferry"]
+    b_ends = static_world.road_bridge_ends(ways)
+    ramps = static_world.road_bridge_ramps(ways, rails)
+    crossings = static_world.bridge_crossings(ways, rails)
+    roads = [(w, LineString(w.points_m)) for w in ways if w.is_drivable]
+    problems = []
+    for deck in (w for w in ways if w.layer >= 1 or w.is_bridge):
+        line, level = LineString(deck.points_m), max(1, deck.layer)
+        for road, centre in roads:
+            if road is deck or not (road.layer < level or road.is_tunnel) or not line.intersects(centre):
+                continue
+            for pt in getattr(line.intersection(centre), "geoms", [line.intersection(centre)]):
+                if pt.geom_type != "Point" or min(pt.distance(Point(line.coords[0])), pt.distance(Point(line.coords[-1]))) < 1.0:
+                    continue  # a ramp joining the road is no crossing
+                top = level * DECK_M * smoothstep(min((math.dist((pt.x, pt.y), e) / ramps.get(id(w), RAMP_M) for e, w in b_ends), default=1e9) * RAMP_M)
+                clear = top - STRUCTURE_M - static_world.drawn_top_m(road, (pt.x, pt.y), crossings)
+                if clear < static_world.clearance_target_m(road) - 0.01:
+                    problems.append((deck.osm_id, road.osm_id, round(pt.x, 1), round(pt.y, 1), round(clear, 2)))
+    return problems
+
+
 def within_target(row):
     target = static_world.clearance_target_m(row[1])
     return row[3] >= target - 0.01
@@ -123,6 +148,10 @@ def main():
               f"clearance {clear:.2f} m, target {static_world.clearance_target_m(road):.1f} m")
     bad = sum(not within_target(row) for row in rows)
     print(f"crossings {len(rows)}, off target: {bad}, lowest clearance {min(r[3] for r in rows):.2f} m")
+    deck_problems = bridge_way_problems(world)
+    for problem in deck_problems:
+        print("bridge way:", *problem)
+    print(f"bridge ways over a lower road below target (criterion 0): {len(deck_problems)}")
     problems = payload_problems(world, rows)
     for problem in problems:
         print("payload:", *problem)
@@ -131,7 +160,7 @@ def main():
     for problem in rule:
         print("rule:", *problem)
     print(f"cases {counts} (A decks over a road, C underpasses, D true tunnels), rule problems (criteria 4, 5): {len(rule)}")
-    return 1 if bad or problems or rule else 0
+    return 1 if bad or deck_problems or problems or rule else 0
 
 
 if __name__ == "__main__":

@@ -61,3 +61,32 @@ def test_overlapping_lift_end_is_not_a_deck_end():
     """Two lifts of one track whose vertices differ: the shorter one's end lies along the longer, so it is mid-deck (no ramp)."""
     long_part, short_part = LineString([(0.0, 0.0), (0.0, 50.0)]), LineString([(0.0, 0.0), (0.0, 20.0)])
     assert static_world.rail_bridge_ends([long_part, short_part]) == [(0.0, 50.0)]
+
+
+def _footbridge_world():
+    foot = Way([(10.0, -23.0), (10.0, 23.0)], "footway", 1.0, is_drivable=False, is_bridge=True, layer=1, osm_id=1)
+    road = Way([(-30.0, 0.0), (30.0, 0.0)], "primary", 6.0, is_tunnel=True, layer=-1, osm_id=2)
+    return SimpleNamespace(ways=[foot, road], railways=[Railway([(0.0, -120.0), (0.0, 120.0)])]), foot, road
+
+
+def _probe():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import bridge_clearance_probe
+    return bridge_clearance_probe
+
+
+def test_footbridge_over_underpass_is_a_deck():
+    world, foot, road = _footbridge_world()
+    assert (foot, road) in [(d, r) for d, r, _ in static_world.bridge_crossings(world.ways, world.railways)]
+    assert _probe().bridge_way_problems(world) == []
+
+
+def test_every_bridge_way_over_a_road_is_a_crossing():
+    world = _world()
+    foot = Way([(1000.0, -400.0), (1000.0, -340.0)], "footway", 1.0, is_drivable=False, is_bridge=True, layer=1, osm_id=7)
+    under = Way([(940.0, -370.0), (1060.0, -370.0)], "primary", 6.0, osm_id=8)
+    world.ways = WAYS + [foot, under]
+    assert any(d is foot for d, _, _ in static_world.bridge_crossings(world.ways, world.railways))
+    assert _probe().bridge_way_problems(world) == []

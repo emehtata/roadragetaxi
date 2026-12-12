@@ -36,7 +36,7 @@ RAIL_RAMP_M = 45.0  # godot/buildings_3d.gd RAMP_M: a rail deck climbs over this
 DECK_TOP_M = 6.0  # godot/buildings_3d.gd DECK_M: a deck's top above the road below, 4.6 m clearance + STRUCTURE_M
 STRUCTURE_M = 1.4
 CLEARANCE_M = 4.6
-ROAD_RAMP_MIN_M = 10.0  # the shortest ramp of a short road bridge
+ROAD_RAMP_MIN_M = 2.0  # the shortest ramp of a short road bridge
 RAIL_END_CAP_M = 4.0  # the client's ballast and end caps run this far past a track end (map_chunk.gd)
 RAIL_UNDERPASS_MARGIN_M = 3.0  # deck/abutment beyond each side of the road cutting
 LABEL_DISTRICT, LABEL_WATER, LABEL_AREA, LABEL_BUILDING, LABEL_ROAD = range(5)
@@ -159,13 +159,14 @@ def _rail_spans(railways, ways=()):
 def bridge_crossings(ways, railways):
     """(deck, road, footprint) for every elevated rail/road span over a drivable road.
 
-    deck: a Way (road bridge, layer >= 1) or a Railway or a LineString (inferred rail span);
+    deck: a Way (any bridge way, drivable or not, layer >= 1) or a Railway or a LineString (inferred rail span);
     road: the Way below it; footprint: the part of the deck's centre line inside the
     road's buffer (half width + RAIL_UNDERPASS_MARGIN_M). Level crossings are not listed.
     """
     roads = [w for w in ways if len(w.points_m) >= 2 and getattr(w, "is_drivable", True)]
     lines = {id(w): LineString(w.points_m) for w in roads}
-    decks = [(w, lines[id(w)], max(1, w.layer)) for w in roads if w.layer >= 1 or getattr(w, "is_bridge", False)]
+    decks = [(w, lines.get(id(w)) or LineString(w.points_m), max(1, w.layer)) for w in ways
+             if len(w.points_m) >= 2 and (w.layer >= 1 or getattr(w, "is_bridge", False))]
     decks += [(r, LineString(r.points_m), 1) for r in railways if r.is_bridge and len(r.points_m) >= 2]
     explicit = sum(r.is_bridge and len(r.points_m) >= 2 for r in railways)
     decks += [(p, p, 1) for p, _ in _rail_spans(railways, ways)[explicit:]]
@@ -311,11 +312,11 @@ def road_bridge_ramps(ways, railways) -> dict:
     ramps = {}
     for deck, _, footprint in bridge_crossings(ways, railways):
         if hasattr(deck, "highway") and ends:
-            at = footprint.interpolate(0.5, normalized=True)
-            for point, way in ends:  # every end that would still be ramping under the crossing
-                ramp = max(ROAD_RAMP_MIN_M, at.distance(Point(point)))
-                if ramp < RAIL_RAMP_M:
-                    ramps[id(way)] = min(ramp, ramps.get(id(way), ramp))
+            for part in getattr(footprint, "geoms", [footprint]):  # each crossing of the deck over this road
+                for point, way in ends:  # every end that would still be ramping under the crossing
+                    ramp = max(ROAD_RAMP_MIN_M, part.distance(Point(point)))
+                    if ramp < RAIL_RAMP_M:
+                        ramps[id(way)] = min(ramp, ramps.get(id(way), ramp))
     return ramps
 
 
