@@ -5,7 +5,7 @@
 Heights follow godot/buildings_3d.gd (DECK_M, RAMP_M, deck_base, rail_deck_height); clearance is
 deck top - 1.4 m structure - road surface and must reach the crossing's target (static_world.clearance_target_m: the
 OSM maxheight when lower, else 4.6 m) (docs/specs/rail-over-saaristonkatu-underpass.md).
-A tunnel road under a rail span is drawn at grade (map_chunks), so its surface is 0.
+The road surface is static_world.drawn_top_m (0 at grade, layer * DECK_M in a true tunnel).
 """
 import json
 import math
@@ -43,7 +43,7 @@ def measure(world):
         else:
             end = min(r_ends, key=lambda e: math.dist((at.x, at.y), e), default=None)
             top = tops.get(end, DECK_M) * smoothstep(max(0.0, math.dist((at.x, at.y), end) - 4.0)) if end else DECK_M
-        surface = DECK_M * road.layer if road.layer < 0 and hasattr(deck, "highway") else 0.0
+        surface = static_world.drawn_top_m(road, (at.x, at.y), crossings)  # 0 at grade (B, C, E), layer * DECK_M in a true tunnel (D)
         rows.append((deck, road, at, top - STRUCTURE_M - surface, "road" if hasattr(deck, "highway") else "rail", footprint))
     return rows
 
@@ -60,8 +60,10 @@ def payload_problems(world, rows):
 
     ground, lifted = [], []
     for chunk in ChunkIndex(world)._chunks.values():
-        ground += [LineString(line) for line in chunk["railways"]]
         lifted += [LineString(line) for line in chunk["rail_bridges"]]
+    rails = [r for r in world.railways if r.kind != "ferry"]
+    # A tram line lies in the street by design (ground_rail_pieces is what ChunkIndex draws): only railway track counts.
+    ground = [LineString(piece.coords) for rail, piece in static_world.ground_rail_pieces(rails, static_world.rail_lifts(rails, world.ways)) if rail.kind != "tram"]
     reach = static_world.RAIL_DECK_HALF_M + static_world.RAIL_END_CAP_M
     problems = []
     for deck, road, at, _, kind, footprint in rows:
@@ -73,6 +75,42 @@ def payload_problems(world, rows):
         if not any(l.distance(at) < 1.0 for l in lifted):
             problems.append(("no lifted track part", road.osm_id, round(at.x, 1), round(at.y, 1)))
     return problems
+
+
+def rule_problems(world):
+    """Criteria 4 and 5: the payload road layer equals the protocol's for every way, and no column lies in a carriageway.
+    Also the per-case counts (A deck, B/C/D under a span, E the rest) of static_world.drawn_layers."""
+    from theroadragetrip import protocol
+    from theroadragetrip.map_chunks import ChunkIndex
+
+    rails = [r for r in world.railways if r.kind != "ferry"]
+    crossings = static_world.bridge_crossings(world.ways, rails)
+    drawn = static_world.drawn_layers(crossings)
+    shim = type("W", (), {"ways": world.ways, "railways": world.railways})()
+    protocol_drawn = protocol.underpass_of(shim)
+    counts = {"A": sum(hasattr(c[0], "highway") for c in {id(c[0]): c for c in crossings}.values()), "C": len(protocol_drawn[1])}
+    counts["D"] = sum(1 for road in {id(c[1]): c[1] for c in crossings}.values() if road.layer < 0) - counts["C"]
+    problems, columns = [], []
+    index = ChunkIndex(world)
+    by_start = {}
+    for chunk in index._chunks.values():
+        by_start.update({(tuple(r["points"][0]), tuple(r["points"][-1])): r["layer"] for r in chunk["roads"]})
+        columns += [Point(c) for c in chunk["rail_columns"]]
+    for way in world.ways:
+        if len(way.points_m) < 2 or getattr(way, "map_level", None) not in map_chunks_levels():
+            continue
+        row = by_start.get((tuple(round(c, 1) for c in way.points_m[0]), tuple(round(c, 1) for c in way.points_m[-1])))
+        sent = protocol._road_to_dict(way, None, protocol_drawn)["layer"]
+        if row is not None and row != sent or sent != drawn.get(id(way), way.layer):
+            problems.append(("layer disagrees", way.osm_id, row, sent))
+    roads = [(w, LineString(w.points_m).buffer(w.half_width_m)) for w in world.ways if w.is_drivable and len(w.points_m) >= 2 and w.layer >= 0]
+    problems += [("column in carriageway", round(c.x, 1), round(c.y, 1)) for c in columns if any(g.contains(c) for _, g in roads)]
+    return counts, problems
+
+
+def map_chunks_levels():
+    from theroadragetrip.map_chunks import SURFACE_MAP_LEVELS
+    return SURFACE_MAP_LEVELS
 
 
 def main():
@@ -89,7 +127,11 @@ def main():
     for problem in problems:
         print("payload:", *problem)
     print(f"rail crossings {sum(r[4] == 'rail' for r in rows)}, payload problems (criteria 7, 8): {len(problems)}")
-    return 1 if bad or problems else 0
+    counts, rule = rule_problems(world)
+    for problem in rule:
+        print("rule:", *problem)
+    print(f"cases {counts} (A decks over a road, C underpasses, D true tunnels), rule problems (criteria 4, 5): {len(rule)}")
+    return 1 if bad or problems or rule else 0
 
 
 if __name__ == "__main__":

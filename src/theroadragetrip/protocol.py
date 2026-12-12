@@ -44,7 +44,9 @@ from .holiday_events import santa_costume
 from .localization import tr
 from .osm.pbf_source import pbf_fallback_notices
 from .rail_bookings import PASSENGER_MET, PASSENGER_WAITING
+from .osm.build import FERRY_KIND
 from .simulation import PlayerCommand
+from .static_world import bridge_crossings, drawn_layers, presented_layer, underpass_ways
 from .taxi import TaxiPassenger
 
 PROTOCOL_VERSION = 3  # 3: player.air_height and player.land_bump (the server decides the hop); 2: the server fells trees (knocked_trees)
@@ -195,7 +197,17 @@ def _occupant_ids(npc) -> set:
     return ids
 
 
-def _npc_to_dict(npc, residents=None, people: bool = True) -> dict:
+def underpass_of(world) -> tuple:
+    """(drawn_layers, underpass ways) of the world's crossings, kept until its ways or rails change."""
+    ways, rails = getattr(world, "ways", ()), getattr(world, "railways", ())
+    key = (len(ways), len(rails))
+    if getattr(world, "_underpass_key", None) != key:
+        crossings = bridge_crossings(ways, [r for r in rails if r.kind != FERRY_KIND]) if ways else []
+        world._underpass, world._underpass_key = (drawn_layers(crossings), underpass_ways(crossings)), key
+    return world._underpass
+
+
+def _npc_to_dict(npc, residents=None, people: bool = True, underpass=()) -> dict:
     residents = residents or {}
     occupant_ids = _occupant_ids(npc)
     row = {
@@ -214,7 +226,7 @@ def _npc_to_dict(npc, residents=None, people: bool = True) -> dict:
         "fallen": npc.fallen,
         "curse_timer": getattr(npc, "curse_timer", 0.0),  # a bumped driver's curse bubble
         "curse_text": getattr(npc, "curse_text", ""),
-        "layer": npc.layer,
+        "layer": presented_layer(npc.layer, underpass, point=(npc.x, npc.y)),
         "lod_level": npc.lod_level,
         "turn_signal": npc.turn_signal,
         "turn_signal_elapsed": npc.turn_signal_elapsed,
@@ -258,16 +270,16 @@ def shown_pedestrians(pedestrian_mgr, camx: float, camy: float) -> list:
     return always + others[:max(0, cap - len(always))]
 
 
-def player_walker_dict(ped) -> dict:
+def player_walker_dict(ped, underpass=()) -> dict:
     """The on-foot player: "heading" the look (first-person camera), "facing" the
     figure's way (the way it moves; standing, the look), "speed" its gait."""
     vx, vy = getattr(ped, "velocity", (0.0, 0.0))
     moving = math.hypot(vx, vy) > 0.2
     return {"x": ped.x, "y": ped.y, "heading": ped.heading, "speed": abs(ped.speed),
-            "facing": math.atan2(vy, vx) if moving else ped.heading, "layer": getattr(ped, "layer", 0)}
+            "facing": math.atan2(vy, vx) if moving else ped.heading, "layer": presented_layer(getattr(ped, "layer", 0), underpass, point=(ped.x, ped.y))}
 
 
-def _pedestrian_to_dict(ped, residents=None, santa_day=None, person: bool = True) -> dict:
+def _pedestrian_to_dict(ped, residents=None, santa_day=None, person: bool = True, underpass=()) -> dict:
     row = {
         "id": ped.resident_id,
         "x": ped.x,
@@ -283,7 +295,7 @@ def _pedestrian_to_dict(ped, residents=None, santa_day=None, person: bool = True
         "mood": ped.mood,
         "is_cyclist": ped.is_cyclist,
         # The layer of the way they walk (a bridge > 0): the 3D view stands them on its deck (rtx-scene-readiness step 5).
-        "layer": getattr(getattr(ped, "way", None), "layer", 0) or 0,
+        "layer": presented_layer(getattr(getattr(ped, "way", None), "layer", 0) or 0, underpass, way=getattr(ped, "way", None)),
         "costume": "santa" if santa_costume(ped, (residents or {}).get(ped.resident_id), santa_day) else "",
         # A thief stays anonymous: no resident (personality) is sent, and the client can't pick one.
         "resident": None if getattr(ped, "thief_target", None) is not None or not person else _resident_to_dict((residents or {}).get(ped.resident_id)),
@@ -465,7 +477,7 @@ def _knocked_trees(world, x: float, y: float) -> list:
     ]
 
 
-def _road_to_dict(current_way, limit_override: Optional[int] = None) -> dict:
+def _road_to_dict(current_way, limit_override: Optional[int] = None, underpass=()) -> dict:
     """The road under the taxi as the HUD names it: the OSM name, else
     the highway type title-cased; None off-road. The limit is the
     simulation's own (None when unknown); a live roadwork's limit
@@ -478,7 +490,7 @@ def _road_to_dict(current_way, limit_override: Optional[int] = None) -> dict:
         limit = min(limit, limit_override) if limit is not None else limit_override
     return {"name": name, "speed_limit_kmh": limit,
             # godot-16: the layer the taxi drives on (headlights under a higher road)
-            "layer": getattr(current_way, "layer", 0), "bridge": bool(getattr(current_way, "is_bridge", False))}
+            "layer": presented_layer(getattr(current_way, "layer", 0), underpass, way=current_way), "bridge": bool(getattr(current_way, "is_bridge", False))}
 
 
 def _live_limit(world, car) -> Optional[int]:
@@ -619,6 +631,7 @@ def build_state_message(
     """Everything the client needs to render one frame, and nothing
     static (see module docstring). Called once per server tick."""
     weather = world.weather
+    underpass = underpass_of(world)
     taxi_mgr = world.taxi_mgr
     traffic_mgr = world.traffic_mgr
     player_at = (player_pedestrian.x, player_pedestrian.y) if on_foot else (car.x, car.y)
@@ -666,11 +679,11 @@ def build_state_message(
             "passenger_mass_kg": car.passenger_mass_kg,
             "length_m": getattr(car, "length_m", 4.0), "width_m": getattr(car, "width_m", 1.8),
         },
-        "player_pedestrian": player_walker_dict(player_pedestrian),
+        "player_pedestrian": player_walker_dict(player_pedestrian, underpass),
         # Residents (owner, occupants, a pedestrian's person) only for what the client inspects:
         # {"kind": "npc" | "pedestrian", "id": ...} from its commands - a pedestrian inside a vehicle too.
         "npcs": [compact_row(_npc_to_dict(npc, residents, _inspected(inspect, "npc", npc.vehicle_id) or (
-            inspect is not None and inspect.get("kind") == "pedestrian" and inspect.get("id") in _occupant_ids(npc))))
+            inspect is not None and inspect.get("kind") == "pedestrian" and inspect.get("id") in _occupant_ids(npc)), underpass))
                  for npc in world.npc_manager.vehicles
                  # `npc_bounds` (the clients' view): only what is drawn or heard there, plus the inspected one
                  if npc_bounds is None or _inspected(inspect, "npc", npc.vehicle_id)
@@ -678,7 +691,7 @@ def build_state_message(
                  and npc_bounds[1] - SHOWN_NPC_MARGIN_M <= npc.y <= npc_bounds[3] + SHOWN_NPC_MARGIN_M],
         # Taxi drivers' quarrels, current state only (taxi_brawls.BrawlManager.to_dicts).
         "brawls": world.taxi_brawls.to_dicts(traffic_mgr.sim_time) if getattr(world, "taxi_brawls", None) else [],
-        "pedestrians": [compact_row(_pedestrian_to_dict(p, residents, santa_day, _inspected(inspect, "pedestrian", p.resident_id)))
+        "pedestrians": [compact_row(_pedestrian_to_dict(p, residents, santa_day, _inspected(inspect, "pedestrian", p.resident_id), underpass))
                         for p in shown_pedestrians(world.pedestrian_mgr, camx, camy)],
         "pucks": puck_positions(),  # ice hockey: [[x, y], ...]
         "balls": ball_positions(),  # soccer: [[x, y], ...]
@@ -699,7 +712,7 @@ def build_state_message(
                     # Historical weather: FMI "observed"/"forecast", else "generated"; the HUD's temperature.
                     "source": getattr(weather, "weather_source", "generated"),
                     "temperature_c": _finite(getattr(weather, "outside_temperature_c", None))},
-        "road": _road_to_dict(current_way, _live_limit(world, car)),
+        "road": _road_to_dict(current_way, _live_limit(world, car), underpass),
         # Live Digitraffic roadworks near the camera (the generated ones travel in map chunks).
         "live_roadworks": _live_roadworks(world, camx, camy),
         # The map growing as the taxi nears its edge: "" or fetching / merging / syncing / building.

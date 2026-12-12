@@ -18,7 +18,10 @@ and map_style.py, computed here once.
 
 from __future__ import annotations
 
+import functools
+import json
 import math
+from pathlib import Path
 
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import substring, unary_union
@@ -317,13 +320,76 @@ def road_bridge_ramps(ways, railways) -> dict:
 
 
 def clearance_target_m(road) -> float:
-    """The clearance a span over `road` must leave: its OSM maxheight when tagged (and lower), else 4.6 m."""
-    return min(CLEARANCE_M, getattr(road, "maxheight_m", None) or CLEARANCE_M)
+    """The clearance a span over `road` must leave: the lowest of its signed height (data/height_overrides.json, way id -> m),
+    its OSM maxheight and 4.6 m."""
+    return min(CLEARANCE_M, getattr(road, "maxheight_m", None) or CLEARANCE_M, _signed_heights().get(str(getattr(road, "osm_id", None)), CLEARANCE_M))
 
 
 def rail_deck_crossings(crossings):
     """The crossings whose deck is a rail span."""
     return [c for c in crossings if not hasattr(c[0], "highway")]
+
+
+@functools.lru_cache(maxsize=1)
+def _signed_heights() -> dict:
+    path = Path(__file__).resolve().parents[2] / "data" / "height_overrides.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _spans(crossings):
+    """{id(road): [road, longest footprint m]} for the road side of every crossing."""
+    spans = {}
+    for _, road, footprint in crossings:
+        span = spans.setdefault(id(road), [road, 0.0])
+        span[1] = max(span[1], footprint.length)
+    return spans
+
+
+def _is_underpass(road, span):
+    """A tunnel road (layer < 0) no longer than the span over it plus its two deck ramps: case C, else a true tunnel (D)."""
+    return road.layer < 0 and LineString(road.points_m).length <= span + 2 * RAIL_RAMP_M
+
+
+def drawn_layers(crossings):
+    """{id(way): layer the client draws} for the ways in `crossings`; any other way is drawn at its own layer (case E).
+    A: a bridge deck over a road, max(1, layer). B: a road under a deck keeps its layer. C: a tunnel under a span is at grade (0).
+    D: a true tunnel keeps its layer. Presentation only: the simulation keeps way.layer."""
+    drawn = {id(deck): max(1, deck.layer) for deck, _, _ in crossings if hasattr(deck, "highway")}
+    for key, (road, span) in _spans(crossings).items():
+        drawn.setdefault(key, 0 if _is_underpass(road, span) else road.layer)
+    return drawn
+
+
+def drawn_layer(way, crossings) -> int:
+    return drawn_layers(crossings).get(id(way), way.layer)
+
+
+def drawn_top_m(way, at, crossings) -> float:
+    """Height above the ground at `at` (x, y): a deck's top over a crossing within a ramp of it (the lowest clearance
+    target + STRUCTURE_M), a true tunnel's layer * DECK_TOP_M, else 0 (ground)."""
+    if drawn_layer(way, crossings) < 0:
+        return way.layer * DECK_TOP_M
+    near = [clearance_target_m(road) + STRUCTURE_M for deck, road, fp in crossings
+            if deck is way and fp.distance(Point(at)) <= RAIL_RAMP_M]
+    return max(near, default=0.0)
+
+
+def underpass_ways(crossings):
+    """The tunnel roads drawn at grade under a span (case C)."""
+    return [road for road, span in _spans(crossings).values() if _is_underpass(road, span)]
+
+
+def presented_layer(layer, drawn, way=None, point=None):
+    """The layer the client draws for an entity on `way` (or at `point`): drawn_layers' for the way, 0 at a point on an
+    underpass way, else `layer`. `drawn` is (drawn_layers, underpass_ways) of the world, () for none."""
+    if not drawn:
+        return layer
+    layers, underpass = drawn
+    if way is not None:
+        return layers.get(id(way), layer)
+    if layer >= 0:
+        return layer
+    return 0 if any(Point(point).distance(LineString(u.points_m)) <= u.half_width_m for u in underpass) else layer
 
 
 def rail_end_tops(ends, crossings):
@@ -333,8 +399,9 @@ def rail_end_tops(ends, crossings):
                  if Point(end).distance(fp) < reach] or [DECK_TOP_M]) for end in ends]
 
 
-def rail_columns(crossings):
-    """Column points under each rail span: at both kerbs of the road(s) it crosses and in the median between two."""
+def rail_columns(crossings, ways=()):
+    """Column points under each rail span: at both kerbs of the road(s) it crosses and in the median between two.
+    None stands in a carriageway of `ways` (a drivable road at grade, e.g. the approach road beside a tunnel)."""
     by_deck = {}
     for deck, road, fp in rail_deck_crossings(crossings):
         line = deck if isinstance(deck, LineString) else LineString(deck.points_m)
@@ -348,6 +415,11 @@ def rail_columns(crossings):
             point = deck.interpolate(station)
             if all(math.dist((point.x, point.y), q) > 1.5 for q in points):
                 points.append((round(point.x, 1), round(point.y, 1)))
+    roads = [w for w in ways if w.is_drivable and w.layer >= 0 and len(w.points_m) >= 2]
+    if roads:
+        lines = [LineString(w.points_m) for w in roads]
+        tree = STRtree(lines)
+        points = [p for p in points if not any(lines[i].distance(Point(p)) < roads[i].half_width_m for i in tree.query(Point(p).buffer(20.0)))]
     return points
 
 
@@ -380,7 +452,9 @@ def rail_bridge_ends(parts):
     for index, line in enumerate(parts):
         for x, y in (line.coords[0], line.coords[-1]):
             if len(at[(round(x, 1), round(y, 1))]) == 1 and line.coords[0] != line.coords[-1]:
-                ends.add((round(x, 2), round(y, 2)))
+                # An end lying along another part (overlapping lifts of one track, vertices not shared) is mid-deck.
+                if not any(j != index and other.distance(Point(x, y)) < 0.3 for j, other in enumerate(parts) if other.bounds[0] - 0.3 <= x <= other.bounds[2] + 0.3 and other.bounds[1] - 0.3 <= y <= other.bounds[3] + 0.3):
+                    ends.add((round(x, 2), round(y, 2)))
     return sorted(ends)
 
 

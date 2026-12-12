@@ -270,15 +270,15 @@ class ChunkIndex:
         self._dem = getattr(world, "dem", None)  # osm.elevation.Dem or None: flat ground, no grid
         ramps = static_world.road_bridge_ramps(world.ways, world.railways)
         crossings = static_world.bridge_crossings(world.ways, [r for r in world.railways if r.kind != FERRY_KIND])
-        # A tunnel road under a rail span is an underpass: drawn at grade below the slab.
-        underpass = {id(road) for deck, road, _ in static_world.rail_deck_crossings(crossings) if road.layer < 0}
+        # drawn_layers: one rule (static_world) for every client message; a tunnel under a span is drawn at grade.
+        drawn = static_world.drawn_layers(crossings)
         for way in world.ways:
             # Surface roads only: a garage aisle
             # (map_level -1) stays in world.ways but is sent as a level road below.
             if len(way.points_m) >= 2 and getattr(way, "map_level", None) in SURFACE_MAP_LEVELS:
                 self._add("roads", way.points_m, {
                     "points": _line(way.points_m), "half_width_m": way.half_width_m,
-                    "drivable": bool(way.is_drivable), "layer": 0 if id(way) in underpass else way.layer,
+                    "drivable": bool(way.is_drivable), "layer": drawn.get(id(way), way.layer),
                     **static_world.road_style(way),  # colour, centre line, one-way, bridge (godot-16)
                     **({"ramp_m": round(ramps[id(way)], 1)} if id(way) in ramps else {}),  # a short bridge's deck ramp
                 })
@@ -293,7 +293,7 @@ class ChunkIndex:
                 for iy in range(math.floor((y - 50) / self.size), math.floor((y + 50) / self.size) + 1):
                     self._chunk((ix, iy))["rail_bridge_ends"].append([x, y])
                     self._chunk((ix, iy))["rail_bridge_tops"].append(round(top, 2))
-        for x, y in static_world.rail_columns(crossings):
+        for x, y in static_world.rail_columns(crossings, world.ways):
             self._add("rail_columns", [(x, y)], [x, y])
         explicit_bridge_count = sum(rail.is_bridge and len(rail.points_m) >= 2 for rail in rails)
         for rail in rails:
