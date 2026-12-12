@@ -3697,8 +3697,8 @@ func test_rest_of_static_world() -> void:
 		var marked := {"player": {"x": i * 0.6, "y": 0.0, "heading": 0.0}, "on_foot": false, "tire_mark": {"kind": "rubber"}}
 		long_trail._frame = {"a": marked, "b": marked, "t": 0.0}
 		long_trail._lay_track()
-	check(long_trail._trails.size() == 3 and long_trail._trails.all(func(s): return s[1].size() <= long_trail.TRACK_SEGMENT)
-		and long_trail._trails[1][1][0] == long_trail._trails[0][1][-1], "a long trail: 200-point segments, joined end to start")
+	check(long_trail._trails.size() == 34 and long_trail._trails.all(func(s): return s[1].size() <= long_trail.TRACK_SEGMENT)
+		and long_trail._trails[1][1][0] == long_trail._trails[0][1][-1], "a long trail: 16-point segments, joined end to start")
 	long_trail.px_per_m = 9.0  # back in close: the trail behind, out of view, goes
 	var far := {"player": {"x": 5000.0, "y": 0.0, "heading": 0.0}, "on_foot": false, "tire_mark": {"kind": "rubber"}}
 	long_trail._frame = {"a": far, "b": far, "t": 0.0}

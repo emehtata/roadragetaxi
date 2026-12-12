@@ -20,6 +20,9 @@ static func warm_up(parent: Node) -> SubViewport:
 	light.shadow_enabled = true
 	view.add_child(light)
 	var materials: Array = preload("res://buildings_3d.gd")._shared.values()  # includes the roof copy, "material"
+	materials.append(preload("res://buildings_3d.gd").track_material())
+	for kind: String in preload("res://buildings_3d.gd").MODEL_SCENES:  # preparing a model costs 15-45 ms: not on the first NPC of a kind in play
+		preload("res://buildings_3d.gd").prepare_model(kind)
 	for name in SHADERS:
 		var material := ShaderMaterial.new()
 		material.shader = load("res://%s.gdshader" % name)

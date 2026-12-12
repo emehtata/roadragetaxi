@@ -905,17 +905,22 @@ var _tracks := {}  # the owner's instance id -> MeshInstance3D
 static var _track_material: StandardMaterial3D = null
 
 
+## The tyre-mark material; shader_warmup.gd builds it in the menu so the first mark in play does not compile it.
+static func track_material() -> StandardMaterial3D:
+	if _track_material == null:
+		_track_material = StandardMaterial3D.new()
+		_track_material.vertex_color_use_as_albedo = true
+		_track_material.vertex_color_is_srgb = true
+		_track_material.roughness = 0.9
+		_track_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _track_material
+
+
 func track(owner: Node2D, lines: PackedVector2Array, colors: PackedColorArray, width: float, height := Callable()) -> void:
 	var id := owner.get_instance_id()
 	if not _tracks.has(id):
-		if _track_material == null:
-			_track_material = StandardMaterial3D.new()
-			_track_material.vertex_color_use_as_albedo = true
-			_track_material.vertex_color_is_srgb = true
-			_track_material.roughness = 0.9
-			_track_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var node := MeshInstance3D.new()
-		node.material_override = _track_material
+		node.material_override = track_material()
 		node.layers = LAYER_BUILDINGS
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_world.add_child(node)
@@ -1130,6 +1135,14 @@ const CAR_MODEL_KINDS := ["saloon", "city_car", "hatchback", "estate", "suv", "s
 ## A GLB as one mesh, one surface per material, its node transforms baked in: a saloon's 23 mesh
 ## nodes draw (and cast) as 8 draw calls (docs/specs/glb-only-vehicles.md AC 7). Built once per kind.
 static var _merged_models := {}
+
+
+## A vehicle model ready for its first NPC: merged, and for a cozy car its contact mesh (cozy_car_details).
+## Each costs 15-45 ms the first time (tyre-track-cost-01.md C1); the start-up warm-up calls this for every kind.
+static func prepare_model(kind: String) -> void:
+	var mesh := merged_model(kind)
+	if COZY_CARS.has(kind) and not _cozy_contact_meshes.has(kind):
+		_cozy_contact_meshes[kind] = mesh.generate_triangle_mesh()
 
 
 static func merged_model(kind: String, scene: PackedScene = null) -> ArrayMesh:

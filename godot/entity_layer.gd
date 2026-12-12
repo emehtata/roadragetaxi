@@ -62,7 +62,7 @@ const BRAWL_JACKETS := [[40, 40, 48], [120, 30, 30]]
 const PLAYER_JACKET := [255, 217, 64]  # the player's own on-foot colour
 var _tracks: Node2D  # lifetime/fade owner for depth-tested 3D tyre tracks
 var _trails: Array = []  # [kind, [[position, heading, intensity, front, snowfall when laid], ...], its Node2D]
-const TRACK_SEGMENT := 200  # points per trail segment: a new point redraws only its own segment
+const TRACK_SEGMENT := 16  # points per trail segment: a new point redraws only its own segment (bounded work)
 const TRACK_SNOW_COVER_S := 120.0  # seconds of snowfall that cover a tyre track completely
 var _snowfall := 0.0  # seconds it has snowed (real time) since the client started
 var _snow_clock := 0.0
