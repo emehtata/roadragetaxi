@@ -290,15 +290,15 @@ def test_parallel_tracks_form_one_bridge_over_a_below_grade_road():
     parts = static_world.rail_bridge_parts(tracks, [road])
     decks = static_world.rail_bridge_decks(tracks, [road])
 
-    assert len(parts) == 2
+    assert len(parts) == 10  # 2 spans + 8 approach pieces (each way and the straight tail apart): the deck ramps outside the road, not inside the 14 m span
     assert len(decks) == 1
-    assert Polygon(decks[0]).bounds == pytest.approx((43.0, 8.3, 57.0, 18.7))
+    assert Polygon(decks[0]).bounds == pytest.approx((-6.5, 8.3, 106.5, 18.7))
 
     world = _obstacle_world()
     world.ways = [road]
     world.railways = tracks
     chunk = map_chunks.ChunkIndex(world, size=500.0).message("0_0")
-    assert len(chunk["rail_bridges"]) == 2
+    assert len(chunk["rail_bridges"]) == 10
     assert len(chunk["rail_decks"]) == 1
 
 

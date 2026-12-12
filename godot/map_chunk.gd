@@ -26,6 +26,9 @@ var _bounds := PackedVector2Array()  # chunk rectangle in layer coordinates (cli
 var ground_heights := {}  # the DEM ground grid (prepare; Buildings3D.ground_height), empty: flat
 var ground_bumps: Array = []  # speed bumps as Buildings3D.bumps_of rows: the drawn shape, and the height cars ride over
 var bridge_ends := PackedVector2Array()  # step 5: where this chunk's bridges meet lower roads (bridge_ends_of)
+var bridge_ramps := PackedFloat32Array()  # ramp length per bridge_ends entry (bridge_ends_of)
+var rail_bridge_tops := PackedFloat32Array()  # the deck top above the ground per rail_bridge_ends entry
+var rail_columns := PackedVector2Array()  # column points under rail spans
 var rail_bridge_ends := PackedVector2Array()  # Elevated rail approach points, in chunk coordinates
 var _dynamic_3d := {}  # --outdoor-3d: "trees", "railings" -> their 3D node, rebuilt as the 2D layer would redraw
 var _bounds_rect := Rect2()
@@ -153,7 +156,10 @@ func _setup_world(prepared: Dictionary) -> void:
 	forest_ms[0] = prepared.get("forest_place_ms", 0.0)
 	_puddle_spots = prepared["puddle_spots"]
 	bridge_ends = prepared.get("bridge_ends", PackedVector2Array())
+	bridge_ramps = prepared.get("bridge_ramps", PackedFloat32Array())
 	rail_bridge_ends = prepared.get("rail_bridge_ends", PackedVector2Array())
+	rail_bridge_tops = prepared.get("rail_bridge_tops", PackedFloat32Array())
+	rail_columns = prepared.get("rail_columns", PackedVector2Array())
 	ground_bumps = prepared.get("bumps", [])
 	ground_heights = prepared.get("ground_heights", {})
 	_water_ripple_spots = prepared["water_ripple_spots"]
@@ -230,8 +236,11 @@ static func prepare(message: Dictionary, origin: Vector2) -> void:
 			roads_by_z[z] = []
 		roads_by_z[z].append(road)
 	var puddles := puddle_spots(message.get("roads", []), bounds_rect, origin)  # from the raw coordinates
-	var bridge_ends := bridge_ends_of(message.get("roads", []), origin)  # whole ways: every chunk a bridge crosses agrees
+	var bridge_ramps := PackedFloat32Array()
+	var bridge_ends := bridge_ends_of(message.get("roads", []), origin, bridge_ramps)  # whole ways: every chunk a bridge crosses agrees
 	var rail_bridge_ends := _to_points(message["rail_bridge_ends"], origin) if message.has("rail_bridge_ends") else rail_bridge_ends_of(message.get("rail_bridges", []), [], origin)
+	var rail_bridge_tops := PackedFloat32Array(message.get("rail_bridge_tops", []))
+	var rail_columns := _to_points(message.get("rail_columns", []), origin)
 	var shared := {}  # world point -> true where two ways meet (or a way meets itself): smooth_road keeps them
 	var seen := {}
 	for road in message.get("roads", []):
@@ -265,7 +274,7 @@ static func prepare(message: Dictionary, origin: Vector2) -> void:
 		grid = {"origin": Vector2(raw["origin"][0] - origin.x, raw["origin"][1] - origin.y), "step": float(raw["step"]),
 			"cols": int(raw["cols"]), "heights": PackedFloat32Array(raw["heights"])}
 	message["prepared"] = {"ground_heights": grid, "origin": origin, "bounds_rect": bounds_rect, "bounds": bounds, "drivable_roads": drivable,
-		"roads_by_z": roads_by_z, "snow_cells": snow_cells, "street_lights": lights, "light_cells": cells, "puddle_spots": puddles, "bridge_ends": bridge_ends, "rail_bridge_ends": rail_bridge_ends,
+		"roads_by_z": roads_by_z, "snow_cells": snow_cells, "street_lights": lights, "light_cells": cells, "puddle_spots": puddles, "bridge_ends": bridge_ends, "bridge_ramps": bridge_ramps, "rail_bridge_ends": rail_bridge_ends, "rail_bridge_tops": rail_bridge_tops, "rail_columns": rail_columns,
 		"bumps": B3.bumps_of(message.get("speed_bumps", []), origin), "water_ripple_spots": water_ripple_spots(message.get("waters", []), origin), "points": points,
 		# Rasterised here, on the parse worker: on the main thread it was a 60-115 ms hitch per forest chunk.
 		"forest_trees": []}
@@ -385,7 +394,8 @@ static func ground_height(grid: Dictionary, at: Vector2) -> float:
 ## at one of their ends, in layer coordinates - the 3D decks ramp down to these
 ## (buildings_3d.deck_height). From the whole ways the server sends to every
 ## chunk they touch, so neighbouring chunks agree.
-static func bridge_ends_of(roads: Array, origin: Vector2) -> PackedVector2Array:
+## `ramps` (out): each end's ramp length, the way's `ramp_m` (a short bridge) else RAMP_M.
+static func bridge_ends_of(roads: Array, origin: Vector2, ramps := PackedFloat32Array()) -> PackedVector2Array:
 	var at := {}  # a rounded point -> [[layer, road index, x, y]] of every way point there
 	for index in roads.size():
 		var layer := int(roads[index].get("layer", 0))
@@ -411,6 +421,7 @@ static func bridge_ends_of(roads: Array, origin: Vector2) -> PackedVector2Array:
 						continues = continues or other[0] >= layer
 			if lower or not continues:  # meets a lower road, or no bridge way carries on from it (chain end)
 				ends.append(MapMath.point(origin, point[0], point[1]))
+				ramps.append(float(roads[index].get("ramp_m", B3.RAMP_M)))
 	return ends
 
 
@@ -794,9 +805,9 @@ func _build_world() -> void:
 			pumps.append([at + along * offset, along])
 	ground = {"rect": _bounds_rect, "roads": roads, "areas": areas, "islands": islands, "curbs": curbs, "stripes": stripes,
 		"level_roads": _data.get("level_roads", []).map(func(road): return [road[0], _points(road[1]), maxf(0.3, float(road[2])), Detail._rgb(road[3])]),
-		"bumps": bumps, "puddles": puddles, "bridges": bridges, "bridge_ends": bridge_ends, "guardrails": guardrails, "ground_heights": ground_heights,
+		"bumps": bumps, "puddles": puddles, "bridges": bridges, "bridge_ends": bridge_ends, "bridge_ramps": bridge_ramps, "guardrails": guardrails, "ground_heights": ground_heights,
 		"rail_decks": _data.get("rail_decks", []).map(func(d): return _points(d)), "piers": _data.get("piers", []).map(func(d): return _points(d)),
-		"rail_tracks": _data.get("rail_bridges", []).map(func(d): return _points(d)), "rail_bridge_ends": rail_bridge_ends,
+		"rail_tracks": _data.get("rail_bridges", []).map(func(d): return _points(d)), "rail_bridge_ends": rail_bridge_ends, "rail_bridge_tops": rail_bridge_tops, "rail_columns": rail_columns,
 		"canopies": canopies, "site_fences": _data.get("construction_fences", []).map(func(d): return _points(d)),
 		"shelters": shelters, "pumps": pumps,
 		"props": _data.get("scenery_objects", []).filter(func(o): return B3.PROPS.has(str(o[2]))).map(

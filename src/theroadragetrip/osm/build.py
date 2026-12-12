@@ -768,6 +768,15 @@ def _is_bus_stop(tags: dict) -> bool:
     return not any(tags.get(mode) == "yes" for mode in ("train", "tram", "subway", "light_rail", "monorail", "ferry"))
 
 
+def parse_maxheight_m(value) -> Optional[float]:
+    """OSM maxheight=* as metres: "4.4" or "4.4 m"; feet, "default" and "none" give None."""
+    try:
+        height = float(str(value).strip().removesuffix("m").strip())
+    except ValueError:
+        return None
+    return height if 0.0 < height < 20.0 else None
+
+
 def build_ways(
     elements: List[dict],
     progress_callback: Optional[Callable[[float, str], None]] = None,
@@ -1615,6 +1624,7 @@ def build_ways(
                 turn_lanes=tags.get("turn:lanes") or tags.get("turn:lanes:forward"),
                 priority_road=is_priority_road,
                 service=tags.get("service"),
+                maxheight_m=parse_maxheight_m(tags.get("maxheight")),
                 bus_routes=sorted(bus_route_refs.get(way_id, ())),
                 bicycle=bicycle_tag,
                 cycleway=cycleway_tag,

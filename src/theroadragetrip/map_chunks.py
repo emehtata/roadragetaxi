@@ -32,7 +32,7 @@ from .shop_lights import opening_state, retail_hours
 _KINDS = ("roads", "railways", "waters", "water_lines", "buildings", "taxi_stands", "fuel_stations", "traffic_lights", "roadworks",
           "trees", "construction_fences", "bollards", "railings", "scenery_objects", "street_lights",
           # godot-16 (static_world.py)
-          "building_styles", "canopies", "rail_bridges", "rail_decks", "rail_bridge_ends", "piers", "guardrails", "landuse", "traffic_islands",
+          "building_styles", "canopies", "rail_bridges", "rail_decks", "rail_bridge_ends", "rail_bridge_tops", "rail_columns", "piers", "guardrails", "landuse", "traffic_islands",
           "parking", "curbs", "crossings", "speed_bumps", "signs", "speed_cameras", "bus_stops", "labels", "level_roads",
           "canopy_heights", "floodlit", "rinks", "floodlight_poles", "soccer_pitches", "holiday_yards",
           "nightclubs", "attractions", "tennis_courts", "volleyball_courts", "shore_waves",
@@ -268,27 +268,40 @@ class ChunkIndex:
         self._chunks: dict[str, dict] = {}
         self._encoded: dict[str, bytes] = {}
         self._dem = getattr(world, "dem", None)  # osm.elevation.Dem or None: flat ground, no grid
+        ramps = static_world.road_bridge_ramps(world.ways, world.railways)
+        crossings = static_world.bridge_crossings(world.ways, [r for r in world.railways if r.kind != FERRY_KIND])
+        # A tunnel road under a rail span is an underpass: drawn at grade below the slab.
+        underpass = {id(road) for deck, road, _ in static_world.rail_deck_crossings(crossings) if road.layer < 0}
         for way in world.ways:
             # Surface roads only: a garage aisle
             # (map_level -1) stays in world.ways but is sent as a level road below.
             if len(way.points_m) >= 2 and getattr(way, "map_level", None) in SURFACE_MAP_LEVELS:
                 self._add("roads", way.points_m, {
                     "points": _line(way.points_m), "half_width_m": way.half_width_m,
-                    "drivable": bool(way.is_drivable), "layer": way.layer,
+                    "drivable": bool(way.is_drivable), "layer": 0 if id(way) in underpass else way.layer,
                     **static_world.road_style(way),  # colour, centre line, one-way, bridge (godot-16)
+                    **({"ramp_m": round(ramps[id(way)], 1)} if id(way) in ramps else {}),  # a short bridge's deck ramp
                 })
         rails = [rail for rail in world.railways if rail.kind != FERRY_KIND]  # a ferry route is no track
-        bridge_parts = static_world.rail_bridge_parts(rails, world.ways)
+        lifts = static_world.rail_lifts(rails, world.ways)
+        bridge_parts = [line for line, _ in lifts]
         # A deck ramps for 45 m (plus its 4 m flat end) in the client. Include
         # endpoints in every neighbouring chunk that can sample that ramp.
-        for x, y in static_world.rail_bridge_ends(bridge_parts):
+        ends = static_world.rail_bridge_ends(bridge_parts)
+        for (x, y), top in zip(ends, static_world.rail_end_tops(ends, crossings)):
             for ix in range(math.floor((x - 50) / self.size), math.floor((x + 50) / self.size) + 1):
                 for iy in range(math.floor((y - 50) / self.size), math.floor((y + 50) / self.size) + 1):
                     self._chunk((ix, iy))["rail_bridge_ends"].append([x, y])
-        for rail in rails:
-            if len(rail.points_m) >= 2:  # a bridge track is drawn above the vehicles
-                self._add("rail_bridges" if rail.is_bridge else "railways", rail.points_m, _line(rail.points_m))
+                    self._chunk((ix, iy))["rail_bridge_tops"].append(round(top, 2))
+        for x, y in static_world.rail_columns(crossings):
+            self._add("rail_columns", [(x, y)], [x, y])
         explicit_bridge_count = sum(rail.is_bridge and len(rail.points_m) >= 2 for rail in rails)
+        for rail in rails:
+            if rail.is_bridge and len(rail.points_m) >= 2:  # a bridge track is drawn above the vehicles
+                self._add("rail_bridges", rail.points_m, _line(rail.points_m))
+        # Ground track without the lines lifted from it: left in, its rails and ballast would lie on the road under the slab.
+        for _, piece in static_world.ground_rail_pieces(rails, lifts):
+            self._add("railways", piece.coords, _line(piece.coords))
         for part in bridge_parts[explicit_bridge_count:]:
             # Explicit bridge tracks were added whole above; these are the
             # inferred short spans over a mapped below-grade road.

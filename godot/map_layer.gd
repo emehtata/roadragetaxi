@@ -543,6 +543,7 @@ func deck_height(at: Vector2, layer: int, road := true) -> float:
 	var grid := {}
 	var bumps := []
 	var ends := PackedVector2Array()
+	var ramps := PackedFloat32Array()
 	for chunk in _chunks.values():
 		if chunk._bounds_rect.has_point(at):
 			bumps = chunk.ground_bumps  # only the chunk under `at`
@@ -550,7 +551,8 @@ func deck_height(at: Vector2, layer: int, road := true) -> float:
 			grid = chunk.ground_heights
 		if layer > 0 and chunk._bounds_rect.grow(Buildings3D.RAMP_M).has_point(at):
 			ends.append_array(chunk.bridge_ends)
-	return Buildings3D.road_surface_height(at, layer, ends, grid, bumps) if road else Buildings3D.deck_base(at, layer, ends, grid)
+			ramps.append_array(chunk.bridge_ramps)
+	return Buildings3D.road_surface_height(at, layer, ends, grid, bumps, ramps) if road else Buildings3D.deck_base(at, layer, ends, grid, PackedVector2Array(), ramps)
 
 
 ## Step 6: a train's height at `at`: its rails on the ground (DEM), up DECK_M on a rail deck (a railway bridge). `ferry`: the
@@ -559,6 +561,7 @@ func rail_height(at: Vector2, ferry := false) -> float:
 	var grid := {}
 	var on_deck := false
 	var ends := PackedVector2Array()
+	var tops := PackedFloat32Array()
 	for chunk in _chunks.values():
 		if chunk._bounds_rect.size == Vector2.ZERO or chunk._bounds_rect.has_point(at):
 			if not chunk.ground_heights.is_empty():
@@ -570,10 +573,11 @@ func rail_height(at: Vector2, ferry := false) -> float:
 						break
 		if chunk._bounds_rect.grow(Buildings3D.RAMP_M + 4.0).has_point(at):
 			ends.append_array(chunk.rail_bridge_ends)
+			tops.append_array(chunk.rail_bridge_tops)
 	if ferry:
 		return Buildings3D.surface_height(Buildings3D.AREAS_TOP_M, grid, at)
 	if on_deck:
-		return Buildings3D.rail_deck_height(at, ends, grid) + Buildings3D.RAIL_M
+		return Buildings3D.rail_deck_height(at, ends, grid, tops) + Buildings3D.RAIL_M
 	return Buildings3D.surface_height(Buildings3D.RAIL_M, grid, at)
 
 

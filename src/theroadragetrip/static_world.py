@@ -20,14 +20,21 @@ from __future__ import annotations
 
 import math
 
-from shapely.geometry import LineString, Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import substring, unary_union
+from shapely.strtree import STRtree
 
 from .geo import dist_point_to_segment
 
 GUARDRAIL_JOIN_M = 3.0  # close gaps between parallel bridge ways (~3 px at any zoom)
 RAIL_BRIDGE_JOIN_M = 2.5  # one platform across ordinary parallel-track spacing
 RAIL_DECK_HALF_M = 2.6 / 2.0 + 0.4  # half a sleeper + the deck margin
+RAIL_RAMP_M = 45.0  # godot/buildings_3d.gd RAMP_M: a rail deck climbs over this from its end
+DECK_TOP_M = 6.0  # godot/buildings_3d.gd DECK_M: a deck's top above the road below, 4.6 m clearance + STRUCTURE_M
+STRUCTURE_M = 1.4
+CLEARANCE_M = 4.6
+ROAD_RAMP_MIN_M = 10.0  # the shortest ramp of a short road bridge
+RAIL_END_CAP_M = 4.0  # the client's ballast and end caps run this far past a track end (map_chunk.gd)
 RAIL_UNDERPASS_MARGIN_M = 3.0  # deck/abutment beyond each side of the road cutting
 LABEL_DISTRICT, LABEL_WATER, LABEL_AREA, LABEL_BUILDING, LABEL_ROAD = range(5)
 
@@ -123,9 +130,9 @@ def bridge_guardrails(ways) -> list:
     return _side_edges(polygons, centerlines) if polygons else []
 
 
-def rail_bridge_parts(railways, ways=()):
-    """Track lines above vehicles, including untagged track over an underpass."""
-    parts = [LineString(r.points_m) for r in railways if r.is_bridge and len(r.points_m) >= 2]
+def _rail_spans(railways, ways=()):
+    """[(line, railway index)]: track lines above vehicles, including untagged track over an underpass."""
+    parts = [(LineString(r.points_m), i) for i, r in enumerate(railways) if r.is_bridge and len(r.points_m) >= 2]
     underpasses = [
         LineString(w.points_m).buffer(max(0.5, w.half_width_m) + RAIL_UNDERPASS_MARGIN_M)
         for w in ways
@@ -135,15 +142,213 @@ def rail_bridge_parts(railways, ways=()):
     if not underpasses:
         return parts
     covered = unary_union(underpasses)
-    for railway in railways:
+    for index, railway in enumerate(railways):
         if railway.is_bridge or len(railway.points_m) < 2:
             continue
         intersection = LineString(railway.points_m).intersection(covered)
         if intersection.geom_type == "LineString" and not intersection.is_empty:
-            parts.append(intersection)
+            parts.append((intersection, index))
         else:
-            parts.extend(line for line in getattr(intersection, "geoms", ()) if line.geom_type == "LineString" and not line.is_empty)
+            parts.extend((line, index) for line in getattr(intersection, "geoms", ()) if line.geom_type == "LineString" and not line.is_empty)
     return parts
+
+
+def bridge_crossings(ways, railways):
+    """(deck, road, footprint) for every elevated rail/road span over a drivable road.
+
+    deck: a Way (road bridge, layer >= 1) or a Railway or a LineString (inferred rail span);
+    road: the Way below it; footprint: the part of the deck's centre line inside the
+    road's buffer (half width + RAIL_UNDERPASS_MARGIN_M). Level crossings are not listed.
+    """
+    roads = [w for w in ways if len(w.points_m) >= 2 and getattr(w, "is_drivable", True)]
+    lines = {id(w): LineString(w.points_m) for w in roads}
+    decks = [(w, lines[id(w)], max(1, w.layer)) for w in roads if w.layer >= 1 or getattr(w, "is_bridge", False)]
+    decks += [(r, LineString(r.points_m), 1) for r in railways if r.is_bridge and len(r.points_m) >= 2]
+    explicit = sum(r.is_bridge and len(r.points_m) >= 2 for r in railways)
+    decks += [(p, p, 1) for p, _ in _rail_spans(railways, ways)[explicit:]]
+    found = []
+    tree = STRtree([lines[id(w)] for w in roads])
+    for deck, line, level in decks:
+        for i in tree.query(line, predicate="intersects"):
+            road, centre = roads[i], lines[id(roads[i])]
+            if road is deck or not (road.layer < level or getattr(road, "is_tunnel", False)):
+                continue
+            footprint = line.intersection(centre.buffer(max(0.5, road.half_width_m) + RAIL_UNDERPASS_MARGIN_M))
+            hit = line.intersection(centre)
+            # a deck that only starts or ends on the road (a ramp joining it) is no crossing
+            if footprint.is_empty or footprint.length < 1.0 or not hit.is_empty and all(
+                    min(pt.distance(Point(line.coords[0])), pt.distance(Point(line.coords[-1]))) < 1.0
+                    for pt in getattr(hit, "geoms", [hit])):
+                continue
+            found.append((deck, road, footprint))
+    return found
+
+
+def _approach(end, away, length, grounds, source):
+    """[(railway index or None, LineString)]: the track from `end` (heading `away`) for `length` m.
+
+    First along the railway `source` the span was lifted from (so its own track is replaced, not a neighbour's),
+    then on through the best-aligned ground way at each join, then straight on where no track carries on
+    (ponytail: a dead-end track gets a straight ramp)."""
+    ways, pieces, used, here = dict(grounds), [], set(), end
+    if source is not None and source in ways:
+        line = LineString(ways[source])
+        at = line.project(Point(end))
+        tangent = (line.interpolate(min(line.length, at + 0.5)).x - line.interpolate(max(0.0, at - 0.5)).x,
+                   line.interpolate(min(line.length, at + 0.5)).y - line.interpolate(max(0.0, at - 0.5)).y)
+        forward = tangent[0] * away[0] + tangent[1] * away[1] >= 0.0
+        to = min(line.length, at + length) if forward else max(0.0, at - length)
+        piece = substring(line, at, to)
+        if piece.geom_type == "LineString" and piece.length > 0.01:
+            pieces.append((source, piece))
+            length -= piece.length
+            here = piece.coords[-1]
+            used.add(source)
+    while length > 0.01:
+        best = None
+        for index, points in ways.items():
+            for i, p in enumerate(points):
+                if index in used or math.dist(p, here) > 0.5:
+                    continue
+                for step in (1, -1):
+                    if 0 <= i + step < len(points):
+                        q = points[i + step]
+                        cos = ((q[0] - p[0]) * away[0] + (q[1] - p[1]) * away[1]) / (math.dist(p, q) or 1.0)
+                        if cos > 0.5 and (best is None or cos > best[0]):
+                            best = (cos, index, i, step)
+        if best is None:
+            pieces.append((None, LineString([here, (here[0] + away[0] * length, here[1] + away[1] * length)])))
+            break
+        _, index, i, step = best
+        used.add(index)
+        points, coords = ways[index], [here]
+        while 0 <= i + step < len(points) and length > 0.01:
+            a, b = points[i], points[i + step]
+            seg = math.dist(a, b)
+            take = min(seg, length)
+            here = (a[0] + (b[0] - a[0]) * take / seg, a[1] + (b[1] - a[1]) * take / seg) if seg else a
+            coords.append(here)
+            length -= take
+            away = ((b[0] - a[0]) / seg, (b[1] - a[1]) / seg) if seg else away
+            i += step
+        if len(coords) >= 2:
+            pieces.append((index, LineString(coords)))
+    return pieces
+
+
+def rail_lifts(railways, ways=()):
+    """[(LineString, railway index or None)]: every track line lifted onto a deck, with the railway it came from.
+
+    The tagged bridges, the inferred spans over an underpass and - where a span's crossing lies closer than the 45 m
+    ramp (plus 4 m flat) to its outer end - the track beyond that end, so the deck is full height over the road."""
+    lifts = _rail_spans(railways, ways)
+    footprints = [fp for deck, _, fp in bridge_crossings(ways, railways) if not hasattr(deck, "highway")]
+    grounds = [(i, r.points_m) for i, r in enumerate(railways) if not r.is_bridge and len(r.points_m) >= 2]
+    reach = RAIL_RAMP_M + 4.0
+    for end in rail_bridge_ends([line for line, _ in lifts]):
+        near = min((Point(end).distance(fp) for fp in footprints), default=reach)
+        if near >= reach:
+            continue
+        line, source = next((l, i) for l, i in lifts if end in {(round(x, 2), round(y, 2)) for x, y in (l.coords[0], l.coords[-1])})
+        a, b = (line.coords[1], line.coords[0]) if (round(line.coords[0][0], 2), round(line.coords[0][1], 2)) == end else (line.coords[-2], line.coords[-1])
+        norm = math.dist(a, b) or 1.0
+        lifts.extend((piece, i) for i, piece in _approach(tuple(b), ((b[0] - a[0]) / norm, (b[1] - a[1]) / norm), reach - near + 0.5, grounds, source))
+    return lifts
+
+
+def rail_bridge_parts(railways, ways=()):
+    """The track lines above vehicles (rail_lifts)."""
+    return [line for line, _ in rail_lifts(railways, ways)]
+
+
+def ground_rail_pieces(railways, lifts):
+    """[(railway, LineString)]: each ground track without the lines lifted from it, and without the stubs shorter
+    than a track end (RAIL_END_CAP_M) the cut leaves: their ballast and end caps would lie on the road."""
+    covered = {}
+    for line, source in lifts:
+        if source is not None:
+            covered.setdefault(source, []).append(line.buffer(0.5))
+    pieces = []
+    for index, rail in enumerate(railways):
+        if rail.is_bridge or len(rail.points_m) < 2:
+            continue
+        line = LineString(rail.points_m)
+        cut = unary_union(covered[index]) if index in covered else None
+        if cut is None or not line.intersects(cut):
+            pieces.append((rail, line))
+            continue
+        rest = line.difference(cut)
+        pieces.extend((rail, piece) for piece in getattr(rest, "geoms", [rest])
+                      if piece.geom_type == "LineString" and piece.length >= RAIL_END_CAP_M)
+    return pieces
+
+
+def road_bridge_ends(ways):
+    """[(point, way)]: map_chunk.bridge_ends_of - bridge way ends that meet a lower road or no bridge way."""
+    at = {}
+    for way in ways:
+        for p in way.points_m:
+            at.setdefault((round(p[0]), round(p[1])), []).append((way, p))
+    ends = []
+    for way in ways:
+        if way.layer <= 0 or len(way.points_m) < 2:
+            continue
+        for p in (way.points_m[0], way.points_m[-1]):
+            near = [o for dx in (-1, 0, 1) for dy in (-1, 0, 1) for o, q in at.get((round(p[0]) + dx, round(p[1]) + dy), [])
+                    if o is not way and math.dist(p, q) <= 1.0]
+            if any(o.layer < way.layer for o in near) or not any(o.layer >= way.layer for o in near):
+                ends.append((p, way))
+    return ends
+
+
+def road_bridge_ramps(ways, railways) -> dict:
+    """id(way) -> ramp length m, for a road bridge way with an end closer to a crossing than the 45 m ramp
+    (godot/buildings_3d.gd RAMP_M): the deck then climbs over that distance, so it is full height over the road below."""
+    ends = road_bridge_ends(ways)
+    ramps = {}
+    for deck, _, footprint in bridge_crossings(ways, railways):
+        if hasattr(deck, "highway") and ends:
+            at = footprint.interpolate(0.5, normalized=True)
+            for point, way in ends:  # every end that would still be ramping under the crossing
+                ramp = max(ROAD_RAMP_MIN_M, at.distance(Point(point)))
+                if ramp < RAIL_RAMP_M:
+                    ramps[id(way)] = min(ramp, ramps.get(id(way), ramp))
+    return ramps
+
+
+def clearance_target_m(road) -> float:
+    """The clearance a span over `road` must leave: its OSM maxheight when tagged (and lower), else 4.6 m."""
+    return min(CLEARANCE_M, getattr(road, "maxheight_m", None) or CLEARANCE_M)
+
+
+def rail_deck_crossings(crossings):
+    """The crossings whose deck is a rail span."""
+    return [c for c in crossings if not hasattr(c[0], "highway")]
+
+
+def rail_end_tops(ends, crossings):
+    """Deck top m for each outer rail end: structure + the highest target of the crossings within 120 m of it (every one is met)."""
+    reach = 120.0  # ponytail: crossings of one chain share a top by distance, not by chain tracing
+    return [max([clearance_target_m(road) + STRUCTURE_M for _, road, fp in rail_deck_crossings(crossings)
+                 if Point(end).distance(fp) < reach] or [DECK_TOP_M]) for end in ends]
+
+
+def rail_columns(crossings):
+    """Column points under each rail span: at both kerbs of the road(s) it crosses and in the median between two."""
+    by_deck = {}
+    for deck, road, fp in rail_deck_crossings(crossings):
+        line = deck if isinstance(deck, LineString) else LineString(deck.points_m)
+        by_deck.setdefault(id(deck), (line, []))[1].append((line.project(fp.interpolate(0.5, normalized=True)), road.half_width_m + 1.0))
+    points = []
+    for deck, roads in by_deck.values():
+        roads.sort()
+        stations = [roads[0][0] - roads[0][1], roads[-1][0] + roads[-1][1]]
+        stations += [(a[0] + a[1] + b[0] - b[1]) / 2.0 for a, b in zip(roads, roads[1:]) if b[0] - b[1] - a[0] - a[1] > 0.5]
+        for station in stations:
+            point = deck.interpolate(station)
+            if all(math.dist((point.x, point.y), q) > 1.5 for q in points):
+                points.append((round(point.x, 1), round(point.y, 1)))
+    return points
 
 
 def piers_over_water(piers, waters) -> list:

@@ -3037,17 +3037,17 @@ static func bump_height(at: Vector2, bumps: Array) -> float:
 ## to the ground over RAMP_M toward the nearest end (`ends`: where bridge ways
 ## meet a lower road, map_chunk.prepare). Negative layers: tunnels, below ground.
 ## `grid`: the chunk's ground_heights (map_chunk.prepare) - the deck rides on the DEM ground.
-static func deck_height(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, bumps := []) -> float:
-	return road_surface_height(at, layer, ends, grid, bumps)
+static func deck_height(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, bumps := [], ramps := PackedFloat32Array()) -> float:
+	return road_surface_height(at, layer, ends, grid, bumps, ramps)
 
 
 ## The drawn road (or bridge deck road strip) top at `at`, as build() lifts and drapes it:
 ## where vehicles and pedestrians on roads stand. Tunnels (layer < 0) keep deck_base.
 ## ponytail: layer 0 uses a mid-rank road height (ranks differ by <= 0.016 m), the deck skips its rank lift too.
-static func road_surface_height(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, bumps := []) -> float:
+static func road_surface_height(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, bumps := [], ramps := PackedFloat32Array()) -> float:
 	if layer < 0:
 		return deck_base(at, layer, ends, grid)
-	var base := ROAD_M + 0.008 if layer == 0 else deck_base(at, layer, ends)
+	var base := ROAD_M + 0.008 if layer == 0 else deck_base(at, layer, ends, {}, PackedVector2Array(), ramps)
 	var bump := bump_height(at, bumps) if layer == 0 and not bumps.is_empty() else 0.0  # speed bumps: surface roads only
 	return base + bump if grid.is_empty() else road_lift(base) + terrain_mesh_height(grid, at) + bump  # flat: build() skips the drape
 
@@ -3059,34 +3059,43 @@ static func surface_height(y: float, grid: Dictionary, at: Vector2) -> float:
 
 ## The raw deck/ramp height plus the bilinear ground (no road lift): the bridge mesh and things on terrain.
 ## `own` is the bridge way's own points: with no end within its length, the deck ramps from its first/last point.
+## `ramps[i]`: end i's ramp length when shorter than RAMP_M (a short bridge: its deck is full height over the road below).
 ## ponytail: an inner way of a chain whose ends sit in no list dips at its joins; chains are whole in bridge_ends_of.
-static func deck_base(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, own := PackedVector2Array()) -> float:
+static func deck_base(at: Vector2, layer: int, ends: PackedVector2Array, grid := {}, own := PackedVector2Array(), ramps := PackedFloat32Array()) -> float:
 	var ground := ground_height(grid, at)
 	if layer <= 0:
 		return float(layer) * DECK_M + ground
 	var nearest := INF
-	for end in ends:
-		nearest = minf(nearest, at.distance_to(end))
+	var along := INF  # the nearest end's distance in its own ramp lengths
+	for i in ends.size():
+		var d := at.distance_to(ends[i])
+		nearest = minf(nearest, d)
+		along = minf(along, d / (ramps[i] if i < ramps.size() else RAMP_M))
 	if own.size() >= 2 and nearest > own[0].distance_to(own[-1]):
-		nearest = minf(at.distance_to(own[0]), at.distance_to(own[-1]))
-	return float(layer) * DECK_M * smoothstep(0.0, RAMP_M, nearest) + ground
+		along = minf(at.distance_to(own[0]), at.distance_to(own[-1])) / RAMP_M
+	return float(layer) * DECK_M * smoothstep(0.0, 1.0, along) + ground
 
 
 ## The bridge deck's height used by trains and rail geometry. Track-specific
 ## joins at the same XY can include both an elevated span and its ground approach.
-static func rail_deck_height(at: Vector2, ends: PackedVector2Array, grid := {}) -> float:
+## `tops[i]`: the deck top above the ground for end i (the posted clearance under its span + structure), else DECK_M.
+static func rail_deck_height(at: Vector2, ends: PackedVector2Array, grid := {}, tops := PackedFloat32Array()) -> float:
 	var ground := surface_height(RAIL_M, grid, at) - RAIL_M
 	var nearest := INF
-	for end in ends:
-		nearest = minf(nearest, at.distance_to(end))
+	var top := DECK_M
+	for i in ends.size():
+		var d := at.distance_to(ends[i])
+		if d < nearest:
+			nearest = d
+			top = tops[i] if i < tops.size() else DECK_M
 	# The buffered ballast polygon can extend beyond its track endpoint.
 	# Keep that end flat so entering the polygon cannot introduce a height step.
-	return ground + DECK_M * smoothstep(0.0, RAMP_M, maxf(0.0, nearest - 4.0))
+	return ground + top * smoothstep(0.0, RAMP_M, maxf(0.0, nearest - 4.0))
 
 
 ## Split long rail slabs before lifting them: triangulating just the polygon's
 ## corners leaves one straight plane through the curved approach.
-static func _rail_deck(out: Dictionary, polygon: PackedVector2Array, ends: PackedVector2Array, grid := {}) -> void:
+static func _rail_deck(out: Dictionary, polygon: PackedVector2Array, ends: PackedVector2Array, grid := {}, tops := PackedFloat32Array()) -> void:
 	var indices := Geometry2D.triangulate_polygon(polygon)
 	var pending := []
 	for i in range(0, indices.size(), 3):
@@ -3105,15 +3114,17 @@ static func _rail_deck(out: Dictionary, polygon: PackedVector2Array, ends: Packe
 			pending.append([a, mid, c])
 			pending.append([mid, b, c])
 			continue
-		var p := to_3d(a, rail_deck_height(a, ends, grid) - ground_height(grid, a))
-		var q := to_3d(b, rail_deck_height(b, ends, grid) - ground_height(grid, b))
-		var r := to_3d(c, rail_deck_height(c, ends, grid) - ground_height(grid, c))
+		var p := to_3d(a, rail_deck_height(a, ends, grid, tops) - ground_height(grid, a))
+		var q := to_3d(b, rail_deck_height(b, ends, grid, tops) - ground_height(grid, b))
+		var r := to_3d(c, rail_deck_height(c, ends, grid, tops) - ground_height(grid, c))
 		if (q - p).cross(r - p).y > 0.0:
 			var swap := q
 			q = r
 			r = swap
 		_ground_push(out, "deck", p, q, r, BALLAST, Vector2.ZERO, Vector2.ZERO)
 	var winding := signf(_signed_area(polygon))
+	var edges := []  # [from, to, height at from, height at to] in pieces; the highest is the deck's full height
+	var top_full := 0.0
 	for i in polygon.size():
 		var a := polygon[i]
 		var b := polygon[(i + 1) % polygon.size()]
@@ -3121,9 +3132,15 @@ static func _rail_deck(out: Dictionary, polygon: PackedVector2Array, ends: Packe
 		for k in pieces:
 			var p := a.lerp(b, float(k) / pieces)
 			var q := a.lerp(b, float(k + 1) / pieces)
-			var h0 := rail_deck_height(p, ends, grid) - ground_height(grid, p)
-			var h1 := rail_deck_height(q, ends, grid) - ground_height(grid, q)
-			_sloped_wall(out, p, q, 0.0, h0 - SLAB_M, h1 - SLAB_M, SLAB_M, BALLAST, Vector2((b - a).y, -(b - a).x) * winding)
+			var h0 := rail_deck_height(p, ends, grid, tops) - ground_height(grid, p)
+			var h1 := rail_deck_height(q, ends, grid, tops) - ground_height(grid, q)
+			top_full = maxf(top_full, maxf(h0, h1))
+			edges.append([p, q, h0, h1, Vector2((b - a).y, -(b - a).x) * winding])
+	for e: Array in edges:
+		_sloped_wall(out, e[0], e[1], 0.0, e[2] - SLAB_M, e[3] - SLAB_M, SLAB_M, DECK_COLOR, e[4])  # the concrete slab's edge
+		var low := minf(e[2], e[3])
+		if low < top_full - 0.05 and low > SLAB_M:  # still ramping: a retaining wall down to the ground along the approach
+			_sloped_wall(out, e[0], e[1], 0.0, 0.0, 0.0, low - SLAB_M, DECK_COLOR.darkened(0.1), e[4])
 
 
 ## Clip the triangles of out[key] along the terrain mesh's creases (grid lines and NE-SW cell diagonals of
@@ -3295,6 +3312,7 @@ static func terrain_mesh_height(grid: Dictionary, at: Vector2) -> float:
 
 static func _structures(out: Dictionary, ground: Dictionary) -> void:
 	var ends: PackedVector2Array = ground.get("bridge_ends", PackedVector2Array())
+	var ramps: PackedFloat32Array = ground.get("bridge_ramps", PackedFloat32Array())
 	for bridge: Array in ground.get("bridges", []):  # [points, half width, colour, layer, rank, centre colour, solid]
 		var points: PackedVector2Array = bridge[0]
 		var half: float = bridge[1]
@@ -3305,8 +3323,8 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 			for k in pieces:
 				var a := points[i].lerp(points[i + 1], float(k) / pieces)
 				var b := points[i].lerp(points[i + 1], float(k + 1) / pieces)
-				var ha := deck_base(a, bridge[3], ends, {}, points)
-				var hb := deck_base(b, bridge[3], ends, {}, points)
+				var ha := deck_base(a, bridge[3], ends, {}, points, ramps)
+				var hb := deck_base(b, bridge[3], ends, {}, points, ramps)
 				_deck_piece(out, a, b, half, ha, hb, bridge[2], 0.002 * clampi(bridge[4], 0, 8))
 				if bridge[5] != null and half >= 2.0 and (k % 2 == 0 or bridge[6]):  # its centre line, dashed by pieces
 					_sloped_strip(out, "road", a, b, MARKING_HALF_M, ha + 0.05, hb + 0.05, bridge[5], Vector2.ZERO, Vector2.ZERO)
@@ -3315,13 +3333,18 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 					since_pier = 0.0
 					_box3d(out, "deck", b, 0.5, 0.0, minf(ha, hb) - SLAB_M, DECK_COLOR.darkened(0.15))
 	for rail: Array in ground.get("guardrails", []):  # [from, to, layer]
-		var ha := deck_base(rail[0], rail[2], ends)
-		var hb := deck_base(rail[1], rail[2], ends)
+		var ha := deck_base(rail[0], rail[2], ends, {}, PackedVector2Array(), ramps)
+		var hb := deck_base(rail[1], rail[2], ends, {}, PackedVector2Array(), ramps)
 		_sloped_wall(out, rail[0], rail[1], 0.06, ha, hb, GUARDRAIL_M, Color8(170, 172, 168))
 	var rail_ends: PackedVector2Array = ground.get("rail_bridge_ends", PackedVector2Array())
 	var rail_grid: Dictionary = ground.get("ground_heights", {})
+	var rail_tops: PackedFloat32Array = ground.get("rail_bridge_tops", PackedFloat32Array())
 	for deck: PackedVector2Array in ground.get("rail_decks", []):
-		_rail_deck(out, deck, rail_ends, rail_grid)
+		_rail_deck(out, deck, rail_ends, rail_grid, rail_tops)
+	for column: Vector2 in ground.get("rail_columns", PackedVector2Array()):  # under a span: at the kerbs and in the median
+		var top := rail_deck_height(column, rail_ends, rail_grid, rail_tops) - ground_height(rail_grid, column)
+		if top > SLAB_M + 1.0:
+			_box3d(out, "deck", column, 0.6, 0.0, top - SLAB_M, DECK_COLOR.darkened(0.1))
 	for pier: PackedVector2Array in ground.get("piers", []):  # man_made=pier: a wood deck on posts (render only)
 		_pier(out, pier, Vector2.ZERO)
 	for line: PackedVector2Array in ground.get("rail_tracks", []):  # its rails, on the ballast
@@ -3330,8 +3353,8 @@ static func _structures(out: Dictionary, ground: Dictionary) -> void:
 			for k in pieces:
 				var a := line[i].lerp(line[i + 1], float(k) / pieces)
 				var b := line[i].lerp(line[i + 1], float(k + 1) / pieces)
-				var h0 := rail_deck_height(a, rail_ends, rail_grid) - ground_height(rail_grid, a) + RAIL_M
-				var h1 := rail_deck_height(b, rail_ends, rail_grid) - ground_height(rail_grid, b) + RAIL_M
+				var h0 := rail_deck_height(a, rail_ends, rail_grid, rail_tops) - ground_height(rail_grid, a) + RAIL_M
+				var h1 := rail_deck_height(b, rail_ends, rail_grid, rail_tops) - ground_height(rail_grid, b) + RAIL_M
 				_sloped_strip(out, "deck", a, b, 0.9, h0, h1, Color8(70, 66, 60), Vector2.ZERO, Vector2.ZERO)
 	for canopy: Array in ground.get("canopies", []):  # [polygon, height]: a thin see-through roof on posts at its corners
 		var polygon: PackedVector2Array = canopy[0]

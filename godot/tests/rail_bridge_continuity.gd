@@ -45,7 +45,7 @@ func _initialize() -> void:
 		if vertex.x > 10.0 and vertex.x < 35.0:
 			middle += 1
 			var h := B3.rail_deck_height(Vector2(vertex.x, vertex.z), ends)
-			check(vertex.y <= h + 0.001 and vertex.y >= h - B3.SLAB_M - 0.001, "ballast and side walls follow train support")
+			check(vertex.y <= h + 0.001 and vertex.y >= -0.001, "ballast, slab edges and retaining walls stay under train support")
 	check(middle > 0, "long deck triangles are split across the approach")
 	map._chunks.clear()
 	chunk.free()

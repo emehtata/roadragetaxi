@@ -1,0 +1,96 @@
+"""Clearance under every rail/road bridge over a drivable road, from a cached OSM extract.
+
+    .venv/bin/python tools/bridge_clearance_probe.py [osm_cache/bbox_*.json]
+
+Heights follow godot/buildings_3d.gd (DECK_M, RAMP_M, deck_base, rail_deck_height); clearance is
+deck top - 1.4 m structure - road surface and must reach the crossing's target (static_world.clearance_target_m: the
+OSM maxheight when lower, else 4.6 m) (docs/specs/rail-over-saaristonkatu-underpass.md).
+A tunnel road under a rail span is drawn at grade (map_chunks), so its surface is 0.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from shapely.geometry import LineString, Point  # noqa: E402
+
+from theroadragetrip import static_world  # noqa: E402
+from theroadragetrip.osm.build import build_ways  # noqa: E402
+
+DECK_M, RAMP_M, STRUCTURE_M = static_world.DECK_TOP_M, static_world.RAIL_RAMP_M, static_world.STRUCTURE_M
+
+
+def smoothstep(x):
+    t = min(1.0, max(0.0, x / RAMP_M))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def measure(world):
+    """[(deck, road, at, clearance, kind, footprint)] using the client's height formulas."""
+    ways = world.ways
+    rails = [r for r in world.railways if r.kind != "ferry"]
+    r_ends = static_world.rail_bridge_ends(static_world.rail_bridge_parts(rails, ways))
+    b_ends = static_world.road_bridge_ends(ways)
+    ramps = static_world.road_bridge_ramps(ways, rails)
+    crossings = static_world.bridge_crossings(ways, rails)
+    tops = dict(zip(r_ends, static_world.rail_end_tops(r_ends, crossings)))
+    rows = []
+    for deck, road, footprint in crossings:
+        at = footprint.interpolate(0.5, normalized=True)  # the footprint's middle, over the road
+        if hasattr(deck, "layer") and hasattr(deck, "highway"):
+            top = deck.layer * DECK_M * smoothstep(min((math.dist((at.x, at.y), e) / ramps.get(id(w), RAMP_M) for e, w in b_ends), default=1e9) * RAMP_M)
+        else:
+            end = min(r_ends, key=lambda e: math.dist((at.x, at.y), e), default=None)
+            top = tops.get(end, DECK_M) * smoothstep(max(0.0, math.dist((at.x, at.y), end) - 4.0)) if end else DECK_M
+        surface = DECK_M * road.layer if road.layer < 0 and hasattr(deck, "highway") else 0.0
+        rows.append((deck, road, at, top - STRUCTURE_M - surface, "road" if hasattr(deck, "highway") else "rail", footprint))
+    return rows
+
+
+def within_target(row):
+    target = static_world.clearance_target_m(row[1])
+    return row[3] >= target - 0.01
+
+
+def payload_problems(world, rows):
+    """Criteria 7 and 8 on the merged chunk payload (ChunkIndex, as the chunk worker builds it): ground track on the road
+    under a rail span, and rail spans without a lifted track part over the footprint."""
+    from theroadragetrip.map_chunks import ChunkIndex
+
+    ground, lifted = [], []
+    for chunk in ChunkIndex(world)._chunks.values():
+        ground += [LineString(line) for line in chunk["railways"]]
+        lifted += [LineString(line) for line in chunk["rail_bridges"]]
+    reach = static_world.RAIL_DECK_HALF_M + static_world.RAIL_END_CAP_M
+    problems = []
+    for deck, road, at, _, kind, footprint in rows:
+        if kind != "rail":
+            continue
+        zone = LineString(road.points_m).buffer(road.half_width_m).intersection(footprint.buffer(2.0))
+        if any(g.buffer(reach).intersects(zone) for g in ground if g.distance(at) < 60.0):
+            problems.append(("ground track on the road", road.osm_id, round(at.x, 1), round(at.y, 1)))
+        if not any(l.distance(at) < 1.0 for l in lifted):
+            problems.append(("no lifted track part", road.osm_id, round(at.x, 1), round(at.y, 1)))
+    return problems
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "/home/ubuntu/.cache/RoadRageTrip/osm_cache/bbox_64p99665_25p42925_65p02422_25p49443.json"
+    data = json.load(open(path))
+    world = build_ways(data["elements"] if isinstance(data, dict) else data)
+    rows = sorted(measure(world), key=lambda r: r[3] - static_world.clearance_target_m(r[1]))
+    for deck, road, at, clear, kind, _ in rows:
+        print(f"{kind:4} road way {road.osm_id} layer {road.layer} ({getattr(road, 'name', None)}) at ({at.x:.1f}, {at.y:.1f}) "
+              f"clearance {clear:.2f} m, target {static_world.clearance_target_m(road):.1f} m")
+    bad = sum(not within_target(row) for row in rows)
+    print(f"crossings {len(rows)}, off target: {bad}, lowest clearance {min(r[3] for r in rows):.2f} m")
+    problems = payload_problems(world, rows)
+    for problem in problems:
+        print("payload:", *problem)
+    print(f"rail crossings {sum(r[4] == 'rail' for r in rows)}, payload problems (criteria 7, 8): {len(problems)}")
+    return 1 if bad or problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

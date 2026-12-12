@@ -762,6 +762,8 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_holiday_events()
 	test_light_at_cells()
 	test_deck_height_adds_ground()
+	test_clearance_under_all_bridges()
+	test_train_support_on_short_deck()
 	test_date_picker()
 	test_settings_help()
 	test_credits()
@@ -1017,6 +1019,29 @@ func test_deck_height_adds_ground() -> void:
 	check(is_equal_approx(B3.deck_base(Vector2(5.0 + B3.RAMP_M, -5.0), 1, end, grid), 10.0 + B3.DECK_M), "full deck height RAMP_M from its end")
 	check(B3.deck_base(Vector2(5.0, -5.0), -1, PackedVector2Array(), grid) < 10.0, "a tunnel stays below the ground")
 	check(MapChunk.ground_height({}, Vector2(5.0, 5.0)) == 0.0, "no grid: flat ground")
+
+
+## docs/specs/rail-over-saaristonkatu-underpass.md: every span over a road clears it by 4.6 m (DECK_M less the 1.4 m structure),
+## short (20 m) and long (120 m): road bridges via the server's per-way ramp_m, rails via the server's approaches.
+func test_clearance_under_all_bridges() -> void:
+	for length: float in [20.0, 120.0]:
+		var mid := length / 2.0
+		var road := [{"layer": 1, "points": [[0, 0], [length, 0]], "ramp_m": minf(mid, B3.RAMP_M)}]  # road bridge, crossing at its middle
+		var ramps := PackedFloat32Array()
+		var ends := MapChunk.bridge_ends_of(road, Vector2.ZERO, ramps)
+		var top := B3.deck_base(Vector2(mid, 0), 1, ends, {}, PackedVector2Array(), ramps)
+		check(top - 1.4 >= 4.6 - 0.001, "a %.0f m road bridge clears the road below by 4.6 m (deck %.2f)" % [length, top])
+		var chain := MapChunk.rail_bridge_ends_of([[[-50, 0], [0, 0]], [[0, 0], [length, 0]], [[length, 0], [length + 50, 0]]], [], Vector2.ZERO)
+		check(B3.rail_deck_height(Vector2(mid, 0), chain) - 1.4 >= 4.6 - 0.001, "a %.0f m rail span with approaches clears the road below by 4.6 m" % length)
+		check(B3.rail_deck_height(Vector2(-50, 0), chain) == 0.0, "the rail ramp starts on the approach, at the ground")
+
+
+func test_train_support_on_short_deck() -> void:
+	var chain := MapChunk.rail_bridge_ends_of([[[-50, 0], [0, 0]], [[0, 0], [20, 0]], [[20, 0], [70, 0]]], [], Vector2.ZERO)
+	var top := B3.rail_deck_height(Vector2(10, 0), chain)
+	check(is_equal_approx(top, B3.DECK_M), "a 20 m span: its rails sit at full deck height at the middle")
+	var posted := PackedFloat32Array([5.6, 5.6])  # a 4.2 m maxheight + 1.4 m structure
+	check(is_equal_approx(B3.rail_deck_height(Vector2(10, 0), chain, {}, posted) - 1.4, 4.2), "a 4.2 m maxheight underpass: the slab's underside is 4.2 m up, flat across the span")
 
 
 ## The 2D camper's body (6.0 m design rect) is drawn at the streamed row length (docs/specs/camp-pitch-2d.md).
