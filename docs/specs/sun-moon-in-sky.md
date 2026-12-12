@@ -34,7 +34,7 @@ server already computes for the game date, clock and location (e.g. Oulu).
 1. With a clear sky, the sun disc's centre is within 1 deg of the server's sun direction.
    It is visible only when `sun_altitude_deg > -0.833`.
 2. The moon disc's centre is within 1 deg of the server's moon alt/az. It is visible when moon
-   alt > 0, also by day. Its lit fraction follows `moon_illumination`.
+   alt > 0, by night only (hidden while the Sun is up: moon-hidden-in-daylight.md). Its lit fraction follows `moon_illumination`.
 3. Under overcast (cloud >= 0.9), neither disc is visible.
 4. The existing lighting, shadows, `--sun-altitude` override and moonlight are unchanged.
    The `--sun-altitude` override also moves the disc.

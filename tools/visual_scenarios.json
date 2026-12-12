@@ -3895,6 +3895,7 @@
     },
     {
       "id": "sky_moon_oulu_night",
+      "id": "sky_moon_hidden_oulu_day",
       "description": "Windshield view of the 70% lit moon low in the south-south-west, down the street",
       "why": "sun-moon-in-sky: at 22:50 on 2026-10-20 the Oulu moon stands at alt ~6.4, az ~207.6 true (~209 grid), 70% lit (PyEphem); the sun is near -30. The taxi faces down the open street at az ~204; the moon hangs just right of the street axis.",
       "pose": [

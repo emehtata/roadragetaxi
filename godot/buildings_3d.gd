@@ -414,7 +414,8 @@ func set_sky_bodies(sun_alt: float, sun_az: float, moon_alt: float, moon_az: flo
 	material.set_shader_parameter("moon_illumination", moon_illum)
 	material.set_shader_parameter("moon_texture", MOON_TEXTURE)
 	material.set_shader_parameter("sun_visible", 1.0 if sun_alt > -0.833 else 0.0)
-	material.set_shader_parameter("moon_visible", 1.0 if moon_alt > 0.0 else 0.0)
+	var dark_sky := 1.0 if eclipse.get("active", false) else Daylight._smoother(-0.833, -6.0, sun_alt)  # docs/specs/moon-hidden-in-daylight.md
+	material.set_shader_parameter("moon_visible", dark_sky if moon_alt > 0.0 else 0.0)
 
 
 func set_catalog_stars(state: Dictionary, pollution: float, sun_alt: float, moon_alt: float, illumination: float) -> void:

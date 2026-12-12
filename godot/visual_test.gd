@@ -2964,6 +2964,11 @@ func _check_map(centre: Vector2) -> Array:
 			var cam: Camera3D = layer_3d._camera if layer_3d != null else null
 			if alt <= 0.0 or cam == null or not cam.is_position_in_frustum(cam.global_position + Daylight.sun_direction(alt, az, -90.0) * minf(1000.0, cam.far * 0.5)):
 				missing.append("the %s (alt %.1f, az %.1f) is not in view" % [body, alt, az])
+	if needs.get("moon_hidden", false):  # docs/specs/moon-hidden-in-daylight.md: the Moon is up, in view, and not drawn
+		var moon_alt := Daylight.moon_value(main.entities.shown_state(), "moon_altitude_deg", -90.0)
+		var sky: ShaderMaterial = layer_3d._camera.environment.sky.sky_material if layer_3d != null else null
+		if moon_alt <= 0.0 or sky == null or float(sky.get_shader_parameter("moon_visible")) != 0.0:
+			missing.append("the Moon (alt %.1f) is not above the horizon and hidden" % moon_alt)
 	if layer_3d == null or layer_3d._street_lights.is_empty():
 		missing.append("the 3D view's lights are not made yet")
 	if layer_3d == null or layer_3d._view != main.get_viewport() or not layer_3d._camera.current:

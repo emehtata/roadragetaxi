@@ -685,6 +685,7 @@ func _process(_delta: float) -> bool:  # first frame: the tree is live, so nodes
 	test_cloud_coverage_mapping()
 	test_sky_material_takes_cloud_cover()
 	test_sky_bodies_uniforms()
+	test_moon_hidden_in_daylight()
 	test_precipitation_3d()
 	test_car_model_has_no_range_limit()
 	test_bus_model_radius_matches_car()
@@ -5314,6 +5315,25 @@ func test_sky_bodies_uniforms() -> void:
 	check(is_equal_approx(material.get_shader_parameter("moon_illumination"), 0.5) and material.get_shader_parameter("sun_visible") == 1.0, "illumination and visibility are set")
 	r.set_sky_bodies(-5.0, 0.0, -2.0, 0.0, 0.5)
 	check(material.get_shader_parameter("sun_visible") == 0.0 and material.get_shader_parameter("moon_visible") == 0.0, "bodies below the horizon are hidden")
+	r.free()
+
+
+## docs/specs/moon-hidden-in-daylight.md: no Moon disc while the Sun is up, fading in through civil twilight; an eclipse keeps it.
+func test_moon_hidden_in_daylight() -> void:
+	var r: Node2D = B3.new()
+	root.add_child(r)
+	var material: ShaderMaterial = r._camera.environment.sky.sky_material
+	r.set_sky_bodies(30.0, 180.0, 20.0, 90.0, 0.5)
+	check(material.get_shader_parameter("moon_visible") == 0.0, "the Moon is hidden while the Sun is up")
+	r.set_sky_bodies(-10.0, 0.0, 20.0, 90.0, 0.5)
+	check(material.get_shader_parameter("moon_visible") == 1.0, "the Moon is fully drawn at night")
+	r.set_sky_bodies(-3.0, 0.0, 20.0, 90.0, 0.5)
+	var dusk: float = material.get_shader_parameter("moon_visible")
+	check(dusk > 0.0 and dusk < 1.0, "the Moon fades in through civil twilight")
+	r.set_sky_bodies(-4.0, 0.0, 20.0, 90.0, 0.5)
+	check(float(material.get_shader_parameter("moon_visible")) > dusk, "the fade rises as the Sun sinks")
+	r.set_sky_bodies(30.0, 180.0, 20.0, 90.0, 0.5, {"active": true, "sun_alt": 30.0, "sun_az": 180.0, "moon_alt": 30.0, "moon_az": 180.0, "separation": 0.0, "sun_radius": 0.27, "moon_radius": 0.27, "obscuration": 1.0})
+	check(material.get_shader_parameter("moon_visible") == 1.0, "an eclipse keeps the Moon over the Sun")
 	r.free()
 
 
