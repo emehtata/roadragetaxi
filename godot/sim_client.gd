@@ -67,6 +67,10 @@ func _process(delta: float) -> void:
 			_peer.connect_to_host(host, port)
 
 
+func chunks_parsing() -> int:
+	return _chunk_generations.size()
+
+
 func _parse_chunk(line: String) -> void:
 	if _closing: return
 	var at := line.find("\"chunk_id\":\"") + 12

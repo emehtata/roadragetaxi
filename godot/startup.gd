@@ -28,6 +28,8 @@ var _guide_step := 0
 var _settings := ConfigFile.new()
 var _server_extra: Array[String] = []
 var _loading := false
+var _connected := false  # the server is up and its chunks are being built: the startup gate
+var _connected_at := 0
 var _startup_path := ""
 var _startup_started := 0
 var _startup_poll := 0.0
@@ -1374,6 +1376,7 @@ func _start(mode: String, skip_pbf_offer := false) -> void:
 	add_child(_game)
 	move_child(_game, 1)
 	_loading = true
+	_connected = false
 	_button(_t("cancel"), _stop_game)
 	_back_action = _stop_game
 	_focus_menu()
@@ -1449,6 +1452,12 @@ func _process(delta: float) -> void:
 		return
 	var now := Time.get_ticks_msec()
 	_startup_feedback(now)  # local animation/timers must not depend on server/file updates
+	if _connected and is_instance_valid(_game):
+		if _game.start_prepared():
+			_release_gate(now)
+		else:
+			_startup_detail.text = "%d %%" % roundi(_game.start_progress() * 100.0)
+		return
 	_startup_poll -= delta
 	if _startup_poll > 0.0:
 		return
@@ -1624,8 +1633,18 @@ func _pbf_menu() -> void:
 
 
 func _server_connected(up: bool) -> void:
-	if not up or not _loading:
+	if not up or not _loading or _connected:
 		return
+	_connected = true  # the panel stays until the game reports its start chunks built (_process)
+	_connected_at = Time.get_ticks_msec()
+	_startup_stage.text = _t("startup_building")
+	_startup_detail.text = ""
+	_startup_history.text = ""
+
+
+func _release_gate(now: int) -> void:
+	print("startup gate: waited %d ms from connection" % (now - _connected_at))
+	_connected = false
 	_loading = false
 	_stop_menu_music()
 	_remove_startup_status()

@@ -120,6 +120,8 @@ var _phone_check := {}  # selftest: what the phone saw and how an accept went
 var _phone_wait := 0.0  # --phone-wait S: after driving, wait up to S s for a real offer and accept it
 var events_presented := 0
 var _audiotest := false
+var _world_msec := 0
+var _start_ready := false  # the chunks around the taxi are built: only then does a command go out (startup gate)
 var _chunk_queue: Array = []  # chunk messages waiting for their frame, nearest first (as the server sends them)
 var _chunk_unload_queue: Array[String] = []  # old meshes freed once no chunk is waiting to be drawn
 ## Per frame: chunks are added until this much time has gone (at least one;
@@ -530,6 +532,33 @@ func _time_relocation(state: Dictionary, now_usec: int) -> void:
 		_jumped_usec = 0
 
 
+## Startup gate: the queue and the parsers are drained and the taxi's chunk and its 8 neighbours are built.
+static func chunks_ready(queued: int, parsing: int, map: Node, at: Vector2) -> bool:
+	if queued > 0 or parsing > 0 or map.chunk_count() == 0:
+		return false
+	for dx in [-1, 0, 1]:
+		for dy in [-1, 0, 1]:
+			if not map.has_chunk("%d_%d" % [floori(at.x / CHUNK_SIZE_M) + dx, floori(at.y / CHUNK_SIZE_M) + dy]):
+				return false
+	return true
+
+
+func _update_start_ready(at: Vector2) -> void:
+	if not _start_ready and chunks_ready(_chunk_queue.size(), sim.chunks_parsing(), map_layer, at):
+		_start_ready = true
+		print("startup gate: released %d ms after the world arrived" % (Time.get_ticks_msec() - _world_msec))
+
+
+func start_prepared() -> bool:
+	return _start_ready
+
+
+## Built chunks over built + still waiting, for the startup panel.
+func start_progress() -> float:
+	var waiting := _chunk_queue.size() + sim.chunks_parsing()
+	return float(map_layer.chunk_count()) / maxf(map_layer.chunk_count() + waiting, 1.0)
+
+
 ## The latest message for a chunk wins: a newer copy (the server resends a
 ## changed chunk) replaces a queued one and cancels a pending unload of it.
 func _queue_chunk(message: Dictionary) -> void:
@@ -548,6 +577,8 @@ func _queue_chunk_unload(chunk_id: String) -> void:
 
 
 func _on_world(world: Dictionary) -> void:
+	_start_ready = false
+	_world_msec = Time.get_ticks_msec()
 	_chunk_queue.clear()  # a new world (reconnect): the old one's chunks are void
 	_chunk_unload_queue.clear()
 	var origin := Vector2(world["center"][0], world["center"][1])
@@ -1046,6 +1077,8 @@ func _process(delta: float) -> void:
 	_interp_usec = lerpf(_interp_usec, float(entities.interp_usec), 0.1)
 	if _selftest:
 		_run_selftest(delta, state)
+	if not state.is_empty():
+		_update_start_ready(Vector2(state["player"]["x"], state["player"]["y"]))
 	var screenshot_driving := _screenshot_path != "" and _screenshot_drive > 0.0
 	if screenshot_driving and not state.is_empty():
 		if state.get("on_foot", true):
@@ -1163,7 +1196,7 @@ func _process(delta: float) -> void:
 			RenderingServer.viewport_set_measure_render_time(view_3d, true)
 			Perf.add("render_3d_cpu", int(RenderingServer.viewport_get_measured_render_time_cpu(view_3d) * 1000.0))
 			Perf.add("render_3d_gpu", int(RenderingServer.viewport_get_measured_render_time_gpu(view_3d) * 1000.0))
-	if _bench > 0.0 and not state.is_empty():
+	if _bench > 0.0 and not state.is_empty() and _start_ready:
 		_bench_left -= delta
 		if _bench - _bench_left > 5.0 and _bench - _bench_left - delta <= 5.0:
 			Perf.sections.clear()  # the sections as the frames: steady state, not the first chunks' loading
@@ -1796,6 +1829,8 @@ static func wind_arrow(wind_from_deg: float) -> String:
 ## One command to the simulation (it validates and applies it). The
 ## presses (F, G) go out once, in the next command only.
 func send(controls: Dictionary) -> void:
+	if not _start_ready:
+		return
 	if _home_plan_asked or _home_entry_rejected:
 		controls = {}
 	var outside: bool = entities.shown_state().get("on_foot", true)

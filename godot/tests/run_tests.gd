@@ -1295,6 +1295,7 @@ func test_vomit_puddle() -> void:
 
 func test_camera_view_command() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	check(main.phone.is_open and main.phone.visible, "the game starts with the phone open")
 	main.phone.close()
@@ -1323,8 +1324,8 @@ func test_menu_music() -> void:
 	shell._set_volume("Music", 0.25)
 	check(is_equal_approx(db_to_linear(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music"))), 0.25), "music slider controls the music bus")
 	shell._loading = true
-	shell._server_connected(true)
-	check(not player.playing, "gameplay connection stops menu music")
+	shell._release_gate(0)
+	check(not player.playing, "the startup gate's release stops menu music")
 	shell._pause_menu()
 	check(player.playing and player.process_mode == Node.PROCESS_MODE_ALWAYS, "pause menus play music even while the game tree is paused")
 	shell._resume()
@@ -1380,6 +1381,7 @@ func test_graphics_settings() -> void:
 	DirAccess.remove_absolute("user://graphics-test.cfg")
 	var previous_canopy: bool = MapChunk.forest_canopy
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	main.set_graphics(Graphics.read(reloaded))
 	root.add_child(main)
 	main.phone.close()
@@ -1772,6 +1774,7 @@ func test_audio() -> void:
 
 func test_new_sound_triggers() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	var audio: AudioManager = main.audio
 	var state := {"on_foot": false, "player": {"x": 0.0, "y": 0.0, "speed": 6.0},
@@ -2127,6 +2130,7 @@ func test_mouse_inspection() -> void:
 	check(layer.entity_position("pedestrian", 7) == Vector2(20.0, 0.0), "camera follows a resident into a vehicle")
 	layer.free()
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	main.phone.close()
 	check(main._character_text("pedestrian", {"id": 7, "resident": {"name": "Test Person 2", "birth_date": "1990-04-05"}}).contains("Test Person 2"), "inspector shows the resident name")
@@ -2678,6 +2682,7 @@ func test_speech_and_stations() -> void:
 	hud.queue_free()
 
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	main.phone.close()
 	var sim: Node = main.get_node("SimClient")
@@ -2835,6 +2840,7 @@ func test_weather_presentation() -> void:
 ## godot-final-05: SPACE sends one road-rage press; the server's shout is drawn above the taxi.
 func test_road_rage() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	main.phone.close()
 	var sim: Node = main.get_node("SimClient")
@@ -3109,6 +3115,7 @@ func test_controls_and_economy() -> void:
 	check(defaults["speed_limiter_enabled"] == true and defaults["red_light_assist_enabled"] == false, "defaults: limiter on, red-light assist off (PlayerCommand's)")
 	check(defaults["lane_assist_enabled"] == false and not defaults["respawn"] and not defaults["cancel_ride"] and not defaults["reset_trip"], "the remaining gameplay controls have safe defaults")
 	var main: Node = load("res://main.tscn").instantiate()
+	main._start_ready = true  # past the startup gate
 	root.add_child(main)
 	main.phone.close()
 	var sim: Node = main.get_node("SimClient")

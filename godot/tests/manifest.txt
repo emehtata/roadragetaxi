@@ -13,6 +13,10 @@ res://tests/seesaw_glb.gd
 res://tests/spring_rider_glb.gd
 res://tests/audit_menu_safety.gd
 res://tests/server_port.gd
+res://tests/startup_gate.gd
+res://tests/fixed_model_warmup.gd
+res://tests/tyre_tracks.gd
+res://tests/vehicle_warmup.gd
 res://tests/dem_terrain.gd
 res://tests/camera_modes.gd
 res://tests/world_projection.gd

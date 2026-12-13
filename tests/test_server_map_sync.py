@@ -4,6 +4,8 @@ while the server rebuilds its chunks."""
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from theroadragetrip.server import map_sync
 
 
@@ -181,18 +183,34 @@ def test_cold_start_is_a_noop_when_startup_bbox_already_covers_the_window():
     assert result == {"started": False, "integrated_tiles": 0, "elapsed_s": 0.0}
 
 
-def test_cold_start_timeout_leaves_runtime_streaming_as_the_fallback(monkeypatch):
+def test_initial_window_timeout_is_error(monkeypatch):
     manager = FakeManager()
     manager.fetching = True
     manager.start_initial_tile_streaming = lambda: True
     monkeypatch.setattr(map_sync.time, "sleep", lambda seconds: None)
 
-    result = map_sync.prepare_initial_window(
-        SimpleNamespace(auto_fetch_manager=manager), timeout_s=0.0,
-    )
-
-    assert result["timed_out"] is True
+    with pytest.raises(RuntimeError, match="tiles"):
+        map_sync.prepare_initial_window(SimpleNamespace(auto_fetch_manager=manager), timeout_s=0.0)
     assert manager.integrated == 0
+
+
+def test_initial_window_waits_for_pending_fetch(monkeypatch):
+    manager = FakeManager()
+    manager.fetching = True
+    manager.start_initial_tile_streaming = lambda: False  # a fetch is already pending
+    polls = []
+
+    def sleep(seconds):
+        polls.append(seconds)
+        manager.fetching = len(polls) < 3
+
+    monkeypatch.setattr(map_sync.time, "sleep", sleep)
+    monkeypatch.setattr(map_sync, "map_sync_steps", lambda world: iter(()))
+    manager.integrate_completed_tiles = lambda budget_s=None: 9
+
+    result = map_sync.prepare_initial_window(SimpleNamespace(auto_fetch_manager=manager))
+
+    assert len(polls) == 3 and result["integrated_tiles"] == 9
 
 
 def test_streamer_syncs_once_a_merge_settles_and_reports_the_growth(monkeypatch):

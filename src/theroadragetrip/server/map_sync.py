@@ -45,14 +45,15 @@ def prepare_initial_window(world, timeout_s: float = INITIAL_PREPARE_TIMEOUT_S, 
 
     Startup has no frame to protect, so doing the merge and one derived-data
     sync here is both faster and smoother than spreading the same work over
-    the first playable seconds. Failure or timeout is non-fatal: the ordinary
-    MapStreamer sees the still-missing tiles and continues in gameplay.
+    the first playable seconds. A window that is not merged by the deadline
+    raises, which the startup screen shows as an error: no gameplay with
+    missing tiles. A fetch already pending is waited for like a new one.
     """
     manager = world.auto_fetch_manager
     if progress is not None:
         progress("tiles")
     started = time.perf_counter()
-    if not manager.start_initial_tile_streaming():
+    if not manager.start_initial_tile_streaming() and not manager.get_fetching():
         return {"started": False, "integrated_tiles": 0, "elapsed_s": 0.0}
 
     logger.info("Cold-start map preparation started")
@@ -62,9 +63,7 @@ def prepare_initial_window(world, timeout_s: float = INITIAL_PREPARE_TIMEOUT_S, 
             progress("tiles", manager.get_progress_message())
         time.sleep(0.02)
     if manager.get_fetching():
-        elapsed = time.perf_counter() - started
-        logger.warning("Cold-start map preparation timed out after %.1f s; continuing in gameplay", elapsed)
-        return {"started": True, "integrated_tiles": 0, "elapsed_s": elapsed, "timed_out": True}
+        raise RuntimeError(f"The surrounding map tiles did not load in {time.perf_counter() - started:.0f} s")
 
     if progress is not None:
         progress("merging")
@@ -82,7 +81,7 @@ def prepare_initial_window(world, timeout_s: float = INITIAL_PREPARE_TIMEOUT_S, 
         "Cold-start map preparation complete: integrated_tiles=%d elapsed=%.2f s",
         integrated, elapsed,
     )
-    return {"started": True, "integrated_tiles": integrated, "elapsed_s": elapsed, "timed_out": False}
+    return {"started": True, "integrated_tiles": integrated, "elapsed_s": elapsed}
 
 
 ROADWORKS_PER_KM2 = 1.0  # extension density; the opening map gets create_roadworks' default 3
