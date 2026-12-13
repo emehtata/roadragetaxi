@@ -90,3 +90,18 @@ def test_every_bridge_way_over_a_road_is_a_crossing():
     world.ways = WAYS + [foot, under]
     assert any(d is foot for d, _, _ in static_world.bridge_crossings(world.ways, world.railways))
     assert _probe().bridge_way_problems(world) == []
+
+
+def test_not_recomputed_per_merge_slice(monkeypatch):
+    """Merge slices grow world.ways; the crossings are computed once per synced revision."""
+    world, calls = _world(), []
+    world.ways, real = list(WAYS), static_world.bridge_crossings
+    monkeypatch.setattr(protocol, "bridge_crossings", lambda *a: calls.append(1) or real(*a))
+    first = protocol.underpass_of(world)
+    for extra in range(3):  # merge slices
+        world.ways.append(Way([(2000.0 + extra, 0.0), (2050.0 + extra, 0.0)], "primary", 6.0))
+        assert protocol.underpass_of(world) is first
+    assert len(calls) == 1
+    world.synced_revision = 1  # the sync completed
+    assert protocol.underpass_of(world) is not first and len(calls) == 2
+    assert protocol.underpass_of(world)[1] == first[1]

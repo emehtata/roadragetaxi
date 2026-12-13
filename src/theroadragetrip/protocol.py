@@ -198,10 +198,11 @@ def _occupant_ids(npc) -> set:
 
 
 def underpass_of(world) -> tuple:
-    """(drawn_layers, underpass ways) of the world's crossings, kept until its ways or rails change."""
+    """(drawn_layers, underpass ways) of the world's crossings, kept until the next completed map sync
+    (MapSync sets world.synced_revision), not per merge slice."""
     ways, rails = getattr(world, "ways", ()), getattr(world, "railways", ())
-    key = (len(ways), len(rails))
-    if getattr(world, "_underpass_key", None) != key:
+    key = getattr(world, "synced_revision", None)
+    if not hasattr(world, "_underpass") or world._underpass_key != key:
         crossings = bridge_crossings(ways, [r for r in rails if r.kind != FERRY_KIND]) if ways else []
         world._underpass, world._underpass_key = (drawn_layers(crossings), underpass_ways(crossings)), key
     return world._underpass

@@ -353,5 +353,5 @@ class MapStreamer:
         logger.info("Map sync longest slice per stage (wall/cpu ms): %s", ", ".join(
             f"{name} {wall:.1f}/{cpu:.1f}" for name, (wall, cpu) in
             sorted(self.sync_stage_max_ms.items(), key=lambda item: -item[1][0])))
-        self._synced_revision = self._sync_revision
+        self._synced_revision = self.world.synced_revision = self._sync_revision
         logger.info("Map sync complete: revision %d, bounds %s", self._synced_revision, self._synced_bounds)
