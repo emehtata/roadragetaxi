@@ -25,7 +25,7 @@ class Shell:
 		super._cleanup()
 		if is_instance_valid(_game):
 			var retained: bool = stalled_task < 0 or _game.sim._parsing.values().has(stalled_task) or \
-				_game.map_layer.buildings_3d._person_jobs.values().any(func(job): return job[1] == stalled_task) or Chunk._lamp_orphans.has(stalled_task)
+				(_game.map_layer.buildings_3d._person_thread != null and _game.map_layer.buildings_3d._person_thread.is_alive()) or Chunk._lamp_orphans.has(stalled_task)
 			print('CLEANUP_COMPLETE music=', music_stops, ' time=', time_remembers, ' server=', server_stops, ' owner_alive=', _game.is_inside_tree(), ' task_retained=', retained)
 			if shutdown_started > 0: print('SHUTDOWN_ELAPSED_MS=', Time.get_ticks_msec() - shutdown_started)
 	func _can_save() -> bool: return true
@@ -150,7 +150,9 @@ func stalled_work(node: Node, kind: String) -> void:
 		kind = 'person'
 	match kind:
 		'parse': node.sim._parsing[-1] = task
-		'person': node.map_layer.buildings_3d._person_jobs['stalled'] = [[{}], task]
+		'person': node.map_layer.buildings_3d._person_submit('stalled', func() -> Dictionary:
+			blocked.wait()  # never released, as the pool task above
+			return {})
 		'chunk':
 			var chunk := Chunk.new()
 			node.add_child(chunk)

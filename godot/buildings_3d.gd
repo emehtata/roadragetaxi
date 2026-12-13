@@ -580,7 +580,14 @@ static var world_camera = null  # main.gd: the map camera's state (world_camera.
 static var current = null  # the live 3D layer, for the entity layer
 static var defer_builds := false  # live play: new person looks build off the main thread (tests keep them synchronous)
 var _closing := false
-var _person_jobs := {}  # look key -> [job, worker task] of a person mesh being built
+var _person_jobs := {}  # look key -> [arrays, done] of a person mesh being built (arrays are valid once done)
+# Person meshes build on their own thread: the shared WorkerThreadPool is held for seconds by chunk builds.
+var _person_thread: Thread = null
+var _person_queue: Array = []  # [key, build] waiting; the newest is built first (the freshest view)
+var _person_lock := Mutex.new()
+var _person_wake := Semaphore.new()
+var _person_exit := false
+static var _person_retired: Array = []  # a stalled thread must outlive its freed renderer
 var _person_meshes := {}  # appearance -> last completed pose, kept visible while the next gait builds
 static var _car_meshes := {}  # [body, shadow caster] meshes by look
 var _cars_root: Node3D
@@ -684,22 +691,57 @@ func _enter_tree() -> void:
 	current = self
 
 
+## Queues a person mesh build on the person thread (started on first use).
+func _person_submit(key: String, build: Callable) -> void:
+	var job := [{}, false]
+	_person_jobs[key] = job
+	if _person_thread == null:
+		_person_thread = Thread.new()
+		_person_thread.start(_person_loop)
+	_person_lock.lock()
+	_person_queue.append([job, build])
+	_person_lock.unlock()
+	_person_wake.post()
+
+
+func _person_loop() -> void:
+	while true:
+		_person_wake.wait()
+		if _person_exit: return
+		_person_lock.lock()
+		var item: Array = _person_queue.pop_back() if not _person_queue.is_empty() else []
+		_person_lock.unlock()
+		if item.is_empty(): continue
+		var job: Array = item[0]
+		job[0] = item[1].call()
+		job[1] = true
+
+
+func _person_stop() -> void:
+	_person_exit = true
+	_person_wake.post()
+
+
 func stop_workers(deadline_msec := -1) -> bool:
 	if deadline_msec < 0: deadline_msec = Time.get_ticks_msec() + 3000
 	_closing = true
-	while not _person_jobs.is_empty():
-		for key in _person_jobs.keys():
-			var task: int = _person_jobs[key][1]
-			if WorkerThreadPool.is_task_completed(task):
-				WorkerThreadPool.wait_for_task_completion(task)
-				_person_jobs.erase(key)
-		if not _person_jobs.is_empty() and Time.get_ticks_msec() >= deadline_msec:
-			return false
-		await get_tree().process_frame
+	if _person_thread != null:
+		_person_stop()
+		while _person_thread.is_alive():
+			if Time.get_ticks_msec() >= deadline_msec:
+				return false
+			await get_tree().process_frame
+		_person_thread.wait_to_finish()
+		_person_thread = null
+	_person_jobs.clear()
 	return true
 
 
 func _exit_tree() -> void:
+	if _person_thread != null:  # not blocking: a stalled build keeps its thread alive
+		_person_stop()
+		_person_retired.append(_person_thread)
+		_person_thread = null
 	if current == self:
 		current = null
 
@@ -961,14 +1003,14 @@ static func vehicle_model_kind(kind: String, id) -> String:
 
 func begin_cars() -> void:
 	_cars_used = 0
-	# Publish in submission order even after a walking person has changed pose.
+	# Publish every finished person mesh (newest-first building finishes out of order), a few ms at most.
 	if not _closing and not _person_jobs.is_empty():
-		var key: String = _person_jobs.keys()[0]
-		var job: Array = _person_jobs[key]
-		if WorkerThreadPool.is_task_completed(job[1]):
-			Perf.wait("buildings_3d.gd:person", job[1])
-			_cache_body(key, job[0][0], true)
-			_person_jobs.erase(key)
+		var deadline := Time.get_ticks_usec() + 5000  # several uploads a frame, bounded
+		for key: String in _person_jobs.keys():
+			if _person_jobs[key][1]:
+				_cache_body(key, _person_jobs[key][0], true)
+				_person_jobs.erase(key)
+				if Time.get_ticks_usec() >= deadline: break
 	for kind in _model_used:
 		_model_used[kind] = 0
 	_puffs_used = 0
@@ -1363,8 +1405,7 @@ func place_body(key: String, build: Callable, at: Vector2, heading: float, eleva
 	if not _car_meshes.has(key):
 		if defer_builds and organic:
 			if not _person_jobs.has(key):
-				var job := [{}]
-				_person_jobs[key] = [job, WorkerThreadPool.add_task(func() -> void: job[0] = build.call())]
+				_person_submit(key, build)
 		else:
 			_cache_body(key, build.call(), organic)
 	var mesh: Mesh = _car_meshes[key][0] if _car_meshes.has(key) else fallback

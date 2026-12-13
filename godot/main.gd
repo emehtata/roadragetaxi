@@ -207,7 +207,7 @@ func shutdown() -> bool:
 		await get_tree().process_frame  # retire deferred results before destroying owners
 	else:
 		printerr("SHUTDOWN_TIMEOUT phase=", phase, " parse_tasks=", sim._parsing.values(),
-			" person_tasks=", people._person_jobs.values().map(func(job): return job[1]) if people != null else [],
+			" person_tasks=", people._person_jobs.keys() if people != null else [],
 			" chunk_tasks=", MapChunk._lamp_orphans)
 	_shutdown_ok = drained
 	_shutdown_done = true

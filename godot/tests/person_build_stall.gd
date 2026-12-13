@@ -41,10 +41,10 @@ func run() -> void:
 	check(shown == 12, "after the workers finish %d of 12 people are drawn" % shown)
 	await player_gait_geometry_advances(renderer)
 	await advancing_gait_visibility(renderer)
+	await test_person_job_not_starved_by_chunk_tasks(renderer)
 	await cold_cache_and_restart(renderer)
 	B3.defer_builds = false
-	for job in renderer._person_jobs.values():  # no worker left running on the freed renderer
-		WorkerThreadPool.wait_for_task_completion(job[1])
+	await renderer.stop_workers()  # no worker left running on the freed renderer
 	renderer.free()
 	print("Person build stall: ", "FAIL" if failed else "ok")
 	quit(1 if failed else 0)
@@ -127,6 +127,29 @@ func advancing_gait_visibility(renderer: Node) -> void:
 		if renderer._person_jobs.is_empty(): break
 		await create_timer(0.005).timeout
 	check(renderer._person_jobs.is_empty(), "completed work publishes even after its exact gait stops being requested")
+
+
+func test_person_job_not_starved_by_chunk_tasks(renderer: Node) -> void:
+	# Chunk builds run 5-20 s each on the shared pool: every pool thread busy must not delay a new person.
+	var release := Semaphore.new()
+	var tasks := []
+	var count := OS.get_processor_count() * 4
+	for i in count:
+		tasks.append(WorkerThreadPool.add_task(func(): release.wait()))
+	await create_timer(0.1).timeout  # the pool threads are all inside the dummy tasks
+	var drawn := -1
+	for frame in 3:
+		renderer.begin_cars()
+		renderer.person(Vector2.ZERO, 0.0, Color8(201, 7, 133), "walk_2", 1.0, "", 0.0, 3)
+		var used: int = renderer._cars_used
+		renderer.end_cars()
+		if used == 1 and drawn < 0: drawn = frame
+		await create_timer(0.016).timeout
+	check(drawn >= 0, "a new person pose is drawn within 3 frames while every pool thread runs a long task")
+	for i in count:
+		release.post()
+	for task in tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
 
 
 func cold_cache_and_restart(renderer: Node) -> void:
