@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ MAX_PER_STORE = 3
 MAX_SHOPPERS = 60
 OPEN_HOUR, CLOSE_HOUR = 7, 22  # ponytail: fixed hours, parse opening_hours if stores ever differ visibly
 LEAVE_RADIUS_M = 150.0
+SCAN_SLICE_S = 0.0005
 
 
 def cart_for(ped_id) -> bool:
@@ -44,39 +46,70 @@ class ShopperCrowds:
         self.sceneries = sceneries
         self.spawn_radius_m = PEDESTRIAN_SPAWN_RADIUS_M
         self.stores: list[Store] = []
+        self.revision = 0
         self._scanned = None
+        self._job = None
+        self._job_revision = 0
         self._next_update: datetime | None = None
 
-    def _scan(self) -> None:
-        buildings = self.pedestrians.buildings
-        key = (id(buildings), len(buildings), id(self.sceneries), len(self.sceneries))
-        if key == self._scanned:
-            return
-        self._scanned = key
-        lots = [s.points_m for s in self.sceneries if s.kind == "parking" and len(s.points_m) >= 3]
-        self.stores = []
+    def map_changed(self, sceneries) -> None:
+        """A merge changed buildings or sceneries; the next updates rescan in slices."""
+        self.sceneries = sceneries
+        self.revision += 1
+
+    def _scan_job(self):
+        """Yields after each building; the lots are prefiltered by bbox, so only nearby ones are measured."""
+        buildings = list(self.pedestrians.buildings)
+        lots = []
+        for i, scenery in enumerate(list(self.sceneries)):
+            if scenery.kind == "parking" and len(scenery.points_m) >= 3:
+                xs, ys = zip(*scenery.points_m)
+                lots.append((min(xs), min(ys), max(xs), max(ys), scenery.points_m))
+            if i % 256 == 0:
+                yield
+        stores = []
         for building in buildings:
+            yield
             shops = {getattr(building, "shop_type", None)} | {
                 getattr(place, "shop_type", None) for place in getattr(building, "associated_places", ())}
             if not shops & STORE_SHOPS:
                 continue
             bbox = building.bbox
             point = ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
-            near = [lot for lot in lots
-                    if min(_distance_to_polygon(p, lot) for p in (point, *building.points_m)) <= PARKING_RANGE_M]
+            r = PARKING_RANGE_M  # ponytail: linear bbox test per store, use a grid if lots reach 100k
+            near = [lot[4] for lot in lots
+                    if lot[0] - r <= bbox[2] and bbox[0] <= lot[2] + r and lot[1] - r <= bbox[3] and bbox[1] <= lot[3] + r
+                    and min(_distance_to_polygon(p, lot[4]) for p in (point, *building.points_m)) <= r]
             if not near:
                 continue
             lot = min(near, key=lambda lot: _distance_to_polygon(point, lot))
             parking = (sum(x for x, _ in lot) / len(lot), sum(y for _, y in lot) / len(lot))
             entrances = list(getattr(building, "entrances", ()) or ())
             entrance = min(entrances, key=lambda e: math.dist(e, parking)) if entrances else point
-            self.stores.append(Store(point, entrance, parking))
+            stores.append(Store(point, entrance, parking))
+        old = {store.point: store for store in self.stores}
+        for store in stores:  # keep the shoppers of a store that is still there
+            if store.point in old:
+                store.shoppers, store.next_spawn = old[store.point].shoppers, old[store.point].next_spawn
+        self.stores = stores
+
+    def _scan(self) -> None:
+        """Advance the rescan by about SCAN_SLICE_S; the old stores stay in use until it is done."""
+        if self._job is None:
+            if self._scanned == self.revision:
+                return
+            self._job, self._job_revision = self._scan_job(), self.revision
+        deadline = time.perf_counter() + SCAN_SLICE_S
+        while time.perf_counter() < deadline:
+            if next(self._job, True) is True:
+                self._scanned, self._job = self._job_revision, None
+                return
 
     def update(self, now: datetime, taxi_position: tuple[float, float]) -> None:
+        self._scan()
         if self._next_update is not None and now < self._next_update:
             return
         self._next_update = now + timedelta(seconds=5)
-        self._scan()
         live = set(map(id, self.pedestrians.pedestrians))
         for store in self.stores:
             gone = [p for p in store.shoppers if math.dist((p.x, p.y), store.point) > LEAVE_RADIUS_M]
