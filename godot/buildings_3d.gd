@@ -1145,6 +1145,21 @@ static func prepare_model(kind: String) -> void:
 		_cozy_contact_meshes[kind] = mesh.generate_triangle_mesh()
 
 
+const PREPARED_PROPS := ["bus_stop_shelter", "carousel", "swing_carousel", "ferris_wheel", "swing", "slide", "spring_rider", "climbing_frame", "seesaw", "caravan_with_car", "caravan", "tent", "camper_van", "picnic_table"]
+
+
+## Every fixed non-vehicle model (animals, trees, street furniture, rides, camping, playground) built now, so no chunk or NPC pays 15-45 ms for it in play; the menu warm-up calls this.
+static func prepare_fixed_models() -> void:
+	for species: String in ANIMAL_MODELS:
+		_animal_model(species)
+	for kind: String in NATURE_SCENES:
+		nature_mesh(kind)
+	street_light_mesh()
+	merged_model("bollard", BOLLARD_SCENE)
+	for kind: String in PREPARED_PROPS:
+		prop_model_surfaces(kind)
+
+
 static func merged_model(kind: String, scene: PackedScene = null) -> ArrayMesh:
 	if _merged_models.has(kind):
 		return _merged_models[kind]
