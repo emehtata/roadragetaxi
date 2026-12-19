@@ -578,6 +578,7 @@ func instance_count() -> int:
 ## top. Each frame: begin_cars(), car() for each one drawn, end_cars().
 static var world_camera = null  # main.gd: the map camera's state (world_camera.gd)
 static var current = null  # the live 3D layer, for the entity layer
+static var sync_person_builds := 0  # people meshes built on the calling thread (tests assert none while deferring)
 static var defer_builds := false  # live play: new person looks build off the main thread (tests keep them synchronous)
 var _closing := false
 var _person_jobs := {}  # look key -> [arrays, done] of a person mesh being built (arrays are valid once done)
@@ -1407,6 +1408,7 @@ func place_body(key: String, build: Callable, at: Vector2, heading: float, eleva
 			if not _person_jobs.has(key):
 				_person_submit(key, build)
 		else:
+			if organic: sync_person_builds += 1
 			_cache_body(key, build.call(), organic)
 	var mesh: Mesh = _car_meshes[key][0] if _car_meshes.has(key) else fallback
 	if mesh == null: return

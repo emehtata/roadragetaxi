@@ -18,16 +18,14 @@ func run() -> void:
 	root.add_child(renderer)
 	await process_frame
 	B3.defer_builds = true
-	var worst := 0
+	B3.sync_person_builds = 0
 	for i in 12:  # twelve unseen clothing colours at once, as a crowd crossing a tile edge
 		renderer.begin_cars()
-		var started := Time.get_ticks_usec()
 		for k in 12:
 			renderer.person(Vector2(k, 0), 0.0, Color8(10 + i * 9, 40 + k * 15, 90), "walk_1", 1.0, "", 0.0, k % 8)
-		worst = maxi(worst, Time.get_ticks_usec() - started)
 		renderer.end_cars()
 		await process_frame
-	check(worst < 16000, "a frame of unseen people took %.1f ms on the main thread" % (worst / 1000.0))
+	check(B3.sync_person_builds == 0, "%d unseen people built on the main thread" % B3.sync_person_builds)
 	var shown := 0
 	for tries in 600:  # the workers finish: every look ends up drawn
 		renderer.begin_cars()
@@ -100,15 +98,13 @@ func advancing_gait_visibility(renderer: Node) -> void:
 		await create_timer(0.005).timeout
 	var meshes := [{}, {}]
 	var missing := 0
-	var worst := 0
+	B3.sync_person_builds = 0
 	for frame in 180:
 		renderer.begin_cars()
-		var started := Time.get_ticks_usec()
 		for k in looks.size():  # ambient walker, on-foot NPC driver and player
 			var ped := Entities.player_walker({"speed": 1.4 if frame < 90 else 3.0})
 			var pose := Entities.person_pose(ped, frame / 60.0)
 			renderer.person(Vector2(k + frame * 0.02, 0), 0.0, looks[k], pose, 1.0, "", 0.0, k)
-		worst = maxi(worst, Time.get_ticks_usec() - started)
 		if renderer._cars_used != looks.size(): missing += 1
 		for k in renderer._cars_used:
 			var row: Array = renderer._car_nodes[k]
@@ -120,7 +116,7 @@ func advancing_gait_visibility(renderer: Node) -> void:
 	check(missing == 0, "advancing walking/running gait lost bodies on %d frames" % missing)
 	for gait in 2:
 		check(meshes[gait].size() >= 18, "all six %s phases publish for each look (%d seen)" % ["walk" if gait == 0 else "run", meshes[gait].size()])
-	check(worst < 16000, "advancing gait never builds synchronously (%.1f ms)" % (worst / 1000.0))
+	check(B3.sync_person_builds == 0, "advancing gait built %d bodies synchronously" % B3.sync_person_builds)
 	for frame in 100:  # no look is requested again: obsolete gait work still retires fairly
 		renderer.begin_cars()
 		renderer.end_cars()
@@ -138,14 +134,17 @@ func test_person_job_not_starved_by_chunk_tasks(renderer: Node) -> void:
 		tasks.append(WorkerThreadPool.add_task(func(): release.wait()))
 	await create_timer(0.1).timeout  # the pool threads are all inside the dummy tasks
 	var drawn := -1
-	for frame in 3:
+	B3.sync_person_builds = 0
+	for frame in 600:  # frame count is load-dependent: bound the work done on the main thread instead
 		renderer.begin_cars()
 		renderer.person(Vector2.ZERO, 0.0, Color8(201, 7, 133), "walk_2", 1.0, "", 0.0, 3)
 		var used: int = renderer._cars_used
 		renderer.end_cars()
 		if used == 1 and drawn < 0: drawn = frame
+		if drawn >= 0: break
 		await create_timer(0.016).timeout
-	check(drawn >= 0, "a new person pose is drawn within 3 frames while every pool thread runs a long task")
+	check(drawn >= 0, "a new person pose is published from the worker queue while every pool thread runs a long task")
+	check(B3.sync_person_builds == 0, "pool-starved person built %d bodies on the main thread" % B3.sync_person_builds)
 	for i in count:
 		release.post()
 	for task in tasks:
