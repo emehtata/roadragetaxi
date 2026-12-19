@@ -153,6 +153,32 @@ def test_a_sliced_rebuild_matches_the_whole_timetable_and_commits_at_its_end():
     assert [station[:2] for station in sliced.stations] == [station[:2] for station in whole.stations]
 
 
+def _busy_network():
+    """A long, finely digitised line (one route, 1000 points) and 300 trains calling at 4 stations each."""
+    stations = {c: [i * 0.05, 0.0, c] for i, c in enumerate("ABCDEFGHIJKLMNOPQRST")}
+    track = [Railway(points_m=[(0.0, y) for y in range(0, 100_000, 100)])]
+    codes = list(stations)
+    trains = [train([(codes[(i + k) % 20], 36000 + i * 60 + k * 600) for k in range(0, 8, 2)], number=str(i)) for i in range(300)]
+    return track, timetable(*trains, stations=stations)
+
+
+def test_rebuild_step_respects_budget():
+    import time
+
+    from theroadragetrip.performance import MAP_SYNC_BUDGET_S
+
+    track, many = _busy_network()
+    manager = RailwayManager([], many, metres)
+    steps = manager.rebuild_steps(track)
+    next(steps)  # the graph and route build, not the timetable match
+    longest, last = 0.0, time.perf_counter()
+    for _ in steps:
+        longest, last = max(longest, time.perf_counter() - last), time.perf_counter()
+    longest = max(longest, time.perf_counter() - last)
+    assert longest <= MAP_SYNC_BUDGET_S + 0.002, f"longest step {longest * 1000:.1f} ms"
+    assert manager.clock.passes == RailwayManager(track, many, metres).clock.passes
+
+
 # -- importer -----------------------------------------------------------------
 
 def _gtfs_zip() -> bytes:

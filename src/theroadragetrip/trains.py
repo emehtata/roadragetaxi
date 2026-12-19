@@ -12,6 +12,7 @@ import bisect
 import heapq
 import logging
 import math
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 # Timetable trains matched per map-sync slice (RailwayManager.rebuild_steps):
 # ~1-3 ms on a city map; the whole match took 30-50 ms in one tick.
 MATCH_SLICE_TRAINS = 20
+MATCH_SLICE_S = 0.002  # ...or until this much time is spent, whichever comes first
 TRAIN_SPAWN_INTERVAL_S = 30.0 * 60.0  # game seconds between spawns, per route and direction
 TRAIN_SPEED_MPS = 22.0  # ~80 km/h, constant
 # Trains move in real time while the game clock runs up to 60x, so a busy
@@ -544,12 +546,15 @@ class RailwayManager:
         timed = self.timetable is not None and self.to_metres is not None
         if timed:
             passes, on_route = [], [{} for _ in routes]
-            for start in range(0, len(self._prepared), MATCH_SLICE_TRAINS):
-                yield
-                passes += match_timetable(
-                    self.timetable, routes, prepared=self._prepared[start:start + MATCH_SLICE_TRAINS],
-                    has_track=lambda point: bool(graph.nodes_near(point, STATION_TRACK_RADIUS_M)), on_route=on_route,
-                )
+            has_track = lambda point: bool(graph.nodes_near(point, STATION_TRACK_RADIUS_M))  # noqa: E731
+            yield
+            slice_start, in_slice = time.perf_counter(), 0
+            for train in self._prepared:
+                passes += match_timetable(self.timetable, routes, prepared=[train], has_track=has_track, on_route=on_route)
+                in_slice += 1
+                if in_slice >= MATCH_SLICE_TRAINS or time.perf_counter() - slice_start >= MATCH_SLICE_S:
+                    yield
+                    slice_start, in_slice = time.perf_counter(), 0
             yield
             calls = station_calls(self.timetable, self._prepared, routes)
         self.graph, self.routes = graph, routes
