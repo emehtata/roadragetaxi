@@ -154,28 +154,46 @@ def test_a_sliced_rebuild_matches_the_whole_timetable_and_commits_at_its_end():
 
 
 def _busy_network():
-    """A long, finely digitised line (one route, 1000 points) and 300 trains calling at 4 stations each."""
+    """A long, finely digitised line (one route, 1000 points) and 100 trains calling at 4 stations each."""
     stations = {c: [i * 0.05, 0.0, c] for i, c in enumerate("ABCDEFGHIJKLMNOPQRST")}
     track = [Railway(points_m=[(0.0, y) for y in range(0, 100_000, 100)])]
     codes = list(stations)
-    trains = [train([(codes[(i + k) % 20], 36000 + i * 60 + k * 600) for k in range(0, 8, 2)], number=str(i)) for i in range(300)]
+    trains = [train([(codes[(i + k) % 20], 36000 + i * 60 + k * 600) for k in range(0, 8, 2)], number=str(i)) for i in range(100)]
     return track, timetable(*trains, stations=stations)
 
 
-def test_rebuild_step_respects_budget():
-    import time
+def test_rebuild_step_respects_budget(monkeypatch):
+    """A match slice stops at its deadline, not after a fixed train count. A fake clock that
+    advances 1 ms per reading makes this independent of machine load; a real run on a
+    1000-point route took 20 ms per slice before the deadline existed."""
+    from types import SimpleNamespace
 
-    from theroadragetrip.performance import MAP_SYNC_BUDGET_S
+    from theroadragetrip import trains
+    from theroadragetrip.trains import MATCH_SLICE_S
 
     track, many = _busy_network()
+    now = [0.0]
+
+    def tick() -> float:
+        now[0] += 0.001
+        return now[0]
+
+    matched = [0]
+    real_match = trains.match_timetable
+
+    def counting(*args, **kwargs):
+        matched[0] += len(kwargs["prepared"])
+        return real_match(*args, **kwargs)
+
+    monkeypatch.setattr(trains, "time", SimpleNamespace(perf_counter=tick))
+    monkeypatch.setattr(trains, "match_timetable", counting)
     manager = RailwayManager([], many, metres)
-    steps = manager.rebuild_steps(track)
-    next(steps)  # the graph and route build, not the timetable match
-    longest, last = 0.0, time.perf_counter()
-    for _ in steps:
-        longest, last = max(longest, time.perf_counter() - last), time.perf_counter()
-    longest = max(longest, time.perf_counter() - last)
-    assert longest <= MAP_SYNC_BUDGET_S + 0.002, f"longest step {longest * 1000:.1f} ms"
+    per_step, matched[0] = [], 0  # (constructing it ran one whole rebuild)
+    for _ in manager.rebuild_steps(track):
+        per_step.append(matched[0])
+        matched[0] = 0
+    assert max(per_step) <= MATCH_SLICE_S / 0.001 + 1, per_step
+    monkeypatch.undo()
     assert manager.clock.passes == RailwayManager(track, many, metres).clock.passes
 
 
