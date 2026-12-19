@@ -102,6 +102,14 @@ def parse_args(config=None, city_names=None, parser: Optional[argparse.ArgumentP
         default=map_config.getboolean("build_in_process", fallback=True),
         help="Build auto-fetched map data outside the gameplay process",
     )
+    # Bisect switches (stutter hunting): each turns one feature fully off; default off = feature on.
+    for name, what in (
+        ("trains", "timetable trains, their passengers and bookings"), ("trams", "trams"), ("ferries", "car ferries"),
+        ("arena-crowds", "arena match crowds"), ("shopper-crowds", "shoppers around grocery stores"),
+        ("pedestrians", "pedestrian spawning and updates"), ("npc-vehicles", "NPC vehicle spawning and updates"),
+        ("protests", "protest groups"),
+    ):
+        p.add_argument(f"--bisect-{name}", action="store_true", help=f"Bisect switch: turn off {what}")
     p.add_argument("--pedestrian-count", type=int, default=traffic_config.getint("pedestrian_count", fallback=60), help="Target number of pedestrians")
     p.add_argument(
         "--npc-vehicle-count", type=int,

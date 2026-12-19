@@ -376,7 +376,8 @@ def load_world(
         include_experimental=args.enable_two_wheelers,
         motorcycle_season=getattr(args, "motorcycle_season", None),
     )
-    npc_manager.populate_initial(
+    if not getattr(args, "bisect_npc_vehicles", False):
+      npc_manager.populate_initial(
         car.x, car.y, residents, ways, spatial_grid=spatial_grid,
         parking_spaces=parking_spaces, sceneries=sceneries, buildings=buildings,
         curbs=curbs, curb_grid=curb_grid, building_grid=building_grid,
@@ -486,11 +487,13 @@ def load_world(
     compositions = load_compositions()
     if getattr(args, "train_timetable", True):
         refresh_compositions_if_stale(compositions)
-    railway_mgr = RailwayManager(railways, timetable, latlon_to_world_metres(), compositions)
-    railway_mgr.associate_taxi_stands(taxi_mgr.taxi_stops)
-    railway_mgr.bookings.destination_for = lambda stand: taxi_mgr.pick_phone_dropoff(stand.x, stand.y)
-    taxi_mgr.rail_bookings = railway_mgr.bookings
-    arena_crowds = ArenaCrowds(
+    bisect = lambda name: getattr(args, f"bisect_{name}", False)  # --bisect-<name>: feature off, its manager None
+    railway_mgr = None if bisect("trains") else RailwayManager(railways, timetable, latlon_to_world_metres(), compositions)
+    if railway_mgr is not None:
+        railway_mgr.associate_taxi_stands(taxi_mgr.taxi_stops)
+        railway_mgr.bookings.destination_for = lambda stand: taxi_mgr.pick_phone_dropoff(stand.x, stand.y)
+        taxi_mgr.rail_bookings = railway_mgr.bookings
+    arena_crowds = None if bisect("arena_crowds") else ArenaCrowds(
         pedestrian_mgr, taxi_stops, chosen_city, to_metres=latlon_to_world_metres(), sceneries=sceneries,
     )
     on_load_progress(1.0, "Ready")
@@ -499,10 +502,12 @@ def load_world(
     return SimpleNamespace(
         intercity_database=intercity_database,
         arena_crowds=arena_crowds,
-        shopper_crowds=ShopperCrowds(pedestrian_mgr, sceneries),
+        shopper_crowds=None if bisect("shopper_crowds") else ShopperCrowds(pedestrian_mgr, sceneries),
         railway_mgr=railway_mgr,
-        tram_mgr=TramManager(railways, chosen_city),  # trams on their rails where the city has them (trams.py)
-        ferry_mgr=ferry_mgr,
+        tram_mgr=None if bisect("trams") else TramManager(railways, chosen_city),  # trams on their rails where the city has them (trams.py)
+        ferry_mgr=None if bisect("ferries") else ferry_mgr,
+        bisect_npc_vehicles=bisect("npc_vehicles"),
+        bisect_pedestrians=bisect("pedestrians"),
         border_watch=BorderWatch(),  # the out-of-Finland notice (borders.py)
         auto_fetch_manager=auto_fetch_manager,
         base_pedestrian_count=base_pedestrian_count,

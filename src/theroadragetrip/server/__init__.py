@@ -310,7 +310,7 @@ class SimulationServer:
             else {"started": False, "integrated_tiles": 0, "elapsed_s": 0.0}
         )
         from ..protests import ProtestManager, ProtestSettings
-        self.world.protests = ProtestManager(ProtestSettings.from_config(config), self.chosen_city)
+        self.world.protests = None if getattr(args, "bisect_protests", False) else ProtestManager(ProtestSettings.from_config(config), self.chosen_city)
         self.world.npc_manager.protests = self.world.protests
         progress("weather")
         self.car = self.world.car
@@ -360,7 +360,7 @@ class SimulationServer:
         w = self.world
         w.npc_manager.clock = self.calendar.current
         w.npc_manager.set_local_density(self.car.x, self.car.y, w.building_grid, road_grid=w.spatial_grid)
-        w.npc_manager.populate_moving_initial(
+        if not getattr(args, "bisect_npc_vehicles", False): w.npc_manager.populate_moving_initial(
             self.car.x, self.car.y, w.residents, w.traffic_mgr, w.ways, spatial_grid=w.spatial_grid,
             parking_spaces=w.parking_spaces, sceneries=w.sceneries, buildings=w.buildings, curbs=w.curbs,
             curb_grid=w.curb_grid, building_grid=w.building_grid,
@@ -903,7 +903,7 @@ class SimulationServer:
         if not self._fares_opened:  # the game has started: fares and pre-bookings from now on
             self._fares_opened = True
             self._set_fares_open(True)
-        if not self._game_day_notice_shown:
+        if not self._game_day_notice_shown and self.world.arena_crowds is not None:
             games = [game for game in self.world.arena_crowds.schedule_on(self.calendar.date)
                      if self.calendar.current < game.start + getattr(game, "game_duration", GAME_DURATION)]
             if games:

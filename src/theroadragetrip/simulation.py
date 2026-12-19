@@ -823,7 +823,7 @@ def advance_simulation(
         plough_positions = {v.vehicle_id: (v.x, v.y) for v in npc_manager.vehicles
                             if v.vehicle_type == "tractor" and v.vehicle_id in npc_manager.drivers}
         npc_manager.bump_field = world_bump_field(world)  # NPC drivers slow down for the speed bumps ahead (npc.py)
-        npc_manager.update(
+        if not getattr(world, "bisect_npc_vehicles", False): npc_manager.update(
             dt, car.x, car.y, residents, traffic_mgr, ways,
             spatial_grid=spatial_grid, parking_spaces=parking_spaces,
             sceneries=sceneries, buildings=buildings,
@@ -958,17 +958,17 @@ def advance_simulation(
         traffic_mgr.advance_time(dt)
     if not taxi_mgr.current_passenger and taxi_waiter_elapsed >= 0.2:
         taxi_waiter_elapsed = 0.0
-        pedestrian_mgr.ensure_taxi_stop_waiter(taxi_stops, car, viewport_bounds=viewport_bounds)
+        if not getattr(world, "bisect_pedestrians", False): pedestrian_mgr.ensure_taxi_stop_waiter(taxi_stops, car, viewport_bounds=viewport_bounds)
     arena_crowds = getattr(world, "arena_crowds", None)
     if now is not None and arena_crowds is not None:
         arena_crowds.update(now, (car.x, car.y))
     shopper_crowds = getattr(world, "shopper_crowds", None)
     if now is not None and shopper_crowds is not None:
         shopper_crowds.update(now, (car.x, car.y))
-    pedestrian_mgr.ensure_sports_players(car, viewport_bounds)
+    if not getattr(world, "bisect_pedestrians", False): pedestrian_mgr.ensure_sports_players(car, viewport_bounds)
     with frame_profiler.section("pedestrians"):
         pedestrian_previous = {id(p): (p.x, p.y) for p in pedestrian_mgr.pedestrians} if protests is not None and protests.groups else {}
-        pedestrian_mgr.update(car, dt, viewport_bounds=viewport_bounds, game_time_seconds=game_time_seconds,
+        if not getattr(world, "bisect_pedestrians", False): pedestrian_mgr.update(car, dt, viewport_bounds=viewport_bounds, game_time_seconds=game_time_seconds,
                               active_bounds=ambient_bounds)
         if pedestrian_previous:
             protests.block_walkers(pedestrian_mgr.pedestrians, pedestrian_previous)
