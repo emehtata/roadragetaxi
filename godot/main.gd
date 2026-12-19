@@ -105,6 +105,10 @@ var _screenshot_path := ""
 var _start_view_set := false  # the first world state opens the camera mode (third person by default)
 var _screenshot_wait := 6.0
 var _screenshot_drive := 0.0
+var _drive_t := 0.0  # scripted drive: seconds driven, metres, last position, largest smoke timer (DRIVE line)
+var _drive_dist := 0.0
+var _drive_at := Vector2.ZERO
+var _drive_smoke := 0.0
 var _visual_test: Node = null  # --visual-test (visual_test.gd)
 var _screenshot_resize := Vector2i.ZERO  # --screenshot-resize WxH: the window resized 3 s before the shot (a live resize)
 var _screenshot_steer := 0.0  # --screenshot-steer: -1 full left .. 1 full right while the screenshot drive runs
@@ -223,6 +227,9 @@ func force_quit() -> void:
 
 
 func request_quit(code := 0) -> void:
+	if _drive_t > 0.0:
+		print("DRIVE ", JSON.stringify({"distance_m": snappedf(_drive_dist, 0.1), "crashed": _drive_smoke > 0.0, "seconds": snappedf(_drive_t, 0.1)}))
+		_drive_t = 0.0
 	if not await shutdown():
 		force_quit()
 		return
@@ -343,6 +350,8 @@ func _ready() -> void:
 				show_next_train = true
 			"--screenshot-drive":  # with --screenshot: get in and drive this many seconds first
 				_screenshot_drive = float(args[i + 1])
+			"--lane-assist":  # scripted drives: start with K on
+				lane_assist = true
 			"--screenshot-resize":
 				var size: PackedStringArray = args[i + 1].split("x")
 				_screenshot_resize = Vector2i(int(size[0]), int(size[1]))
@@ -1086,6 +1095,12 @@ func _process(delta: float) -> void:
 				send({"interact": true})
 		else:
 			_screenshot_drive -= delta
+			var at := Vector2(state["player"]["x"], state["player"]["y"])
+			if _drive_t > 0.0:
+				_drive_dist += at.distance_to(_drive_at)
+			_drive_at = at
+			_drive_t += delta
+			_drive_smoke = maxf(_drive_smoke, float(state.get("taxi", {}).get("taxi_smoke_timer", 0.0)))
 			_engine_on = true  # boarded: send() followed the parked taxi's stopped engine while outside
 			send({"throttle": 1.0 if _screenshot_drive > 1.0 else 0.0, "brake": 0.0 if _screenshot_drive > 1.0 else 1.0,
 				"steer_left": maxf(-_screenshot_steer, 0.0), "steer_right": maxf(_screenshot_steer, 0.0), "forward": 0.0, "turn": 0.0, "sprint": false})

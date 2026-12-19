@@ -68,10 +68,13 @@ if [[ "$godot" == *.exe ]]; then
 fi
 timeout $((wait_s + 120)) "$godot" --path "$project" "${renderer_args[@]}" "${engine_args[@]}" \
   -- --port "$port" --screenshot "$shot_path" --screenshot-wait "$wait_s" "${godot_args[@]}" 2>&1 \
-  | grep -E "SCRIPT ERROR|Parse Error|screenshot saved|Using Device" >&2
+  | tee "$out.client.log" | grep -E "SCRIPT ERROR|Parse Error|screenshot saved|Using Device" >&2
 
+grep -E '^(STALL|STALL_TMPDIAG|TMPDIAG|BENCH|DRIVE) ' "$out.client.log" > "$out.summary.txt"
 if [ -f "$out" ]; then
   echo "$out"
+elif grep -q '^BENCH ' "$out.client.log"; then
+  echo "$out.summary.txt"  # --bench ended the run: no screenshot is expected
 else
   echo "No screenshot was saved; server log: $out.log" >&2
   exit 1

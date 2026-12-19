@@ -35,6 +35,13 @@ S=<scratchpad>
 .claude/skills/godot-shot/shot.sh $S/day.png --wait 25 --preset Oulu --start-time 2026-10-21T13:00 --no-historical-weather
 ```
 
+## Drive summary
+
+The full client output goes to `OUT.png.client.log`; its STALL, TMPDIAG, BENCH
+and DRIVE lines go to `OUT.png.summary.txt`. A scripted drive with lane assist
+and a bench: `shot.sh $HOME/.cache/rrt-drive/run/drive.png --wait 100 --godot-arg --screenshot-drive --godot-arg 90 --godot-arg --bench --godot-arg 60 --godot-arg --lane-assist --preset Oulu --no-historical-weather`
+(add server switches such as `--bisect-trains`). DRIVE prints `distance_m`, `crashed`, `seconds`.
+
 ## Rendering a menu or one node instead
 
 `shot.sh` captures gameplay. For the launcher menus (`startup.gd`) or one
