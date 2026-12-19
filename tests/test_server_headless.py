@@ -1378,7 +1378,8 @@ def test_the_server_hops_a_mapped_hump_and_sends_the_hop(tmp_path, monkeypatch):
             assert car.heading == heading, "steered in the air"
     flying = [h for a, h, _ in seen if a]
     assert flying and max(flying) > 0.02, seen
-    assert all((h > 0.0) == a for a, h, _ in seen if a or h), "air_height and airborne disagree"
+    # air_height is rounded to 1 mm on the wire: a hop's first and last instants are airborne with a lift that rounds to 0.0
+    assert all(a for a, h, _ in seen if h > 0.0), "air_height and airborne disagree"
     assert max(j for _, _, j in seen) > 0.0, "no landing jolt sent"
 
 
